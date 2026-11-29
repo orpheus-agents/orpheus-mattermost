@@ -14,8 +14,9 @@ import (
 func example(t *testing.T, changes map[string]string) (Config, error) {
 	t.Helper()
 	env := map[string]string{
-		"ORPHEUS_BASE_URL": "http://orpheus:8080",
-		"WORKFLOWS_DIR":    "../../workflows",
+		"AUTO_CONTINUE_FROM": "2026-12-01T12:00:00Z",
+		"ORPHEUS_BASE_URL":   "http://orpheus:8080",
+		"WORKFLOWS_DIR":      "../../workflows",
 	}
 	maps.Copy(env, changes)
 	return load(func(k string) (string, bool) { v, ok := env[k]; return v, ok })
@@ -272,7 +273,7 @@ func TestRevisionTracksInstructionsAndPolicy(t *testing.T) {
 	if revision(strings.Replace(base, "---\n", "---\nrun_timeout_seconds: 4000\n", 1)) == initial {
 		t.Fatal("policy change ignored")
 	}
-	for _, setting := range []string{"draining: true", "poll_interval: 40s", "private_channels: true", "message_batch_window: 3s", "include_ids: [aaaaaaaaaaaaaaaaaaaaaaaaaa]", "trigger_bot_ids: [bbbbbbbbbbbbbbbbbbbbbbbbbb]"} {
+	for _, setting := range []string{"draining: true", "poll_interval: 40s", "private_channels: true", "message_batch_window: 3s", "include_ids: [aaaaaaaaaaaaaaaaaaaaaaaaaa]", "trigger_bot_ids: [bbbbbbbbbbbbbbbbbbbbbbbbbb]", "auto_continue_single_human_threads: false"} {
 		if revision(strings.Replace(base, "---\n", "---\n"+setting+"\n", 1)) != initial {
 			t.Fatal("operational change rotated session")
 		}
@@ -407,5 +408,35 @@ func TestProfileByTagFrontMatter(t *testing.T) {
 		if _, err := loadTags("profile_by_tag: " + field); err == nil {
 			t.Errorf("accepted invalid mapping %s", field)
 		}
+	}
+}
+
+func TestAutoContinueConfig(t *testing.T) {
+	dir := t.TempDir()
+	base := workflowText(t)
+	writeWorkflow(t, dir, "assistant.md", base)
+	for _, env := range []map[string]string{
+		{"ORPHEUS_BASE_URL": "http://orpheus:8080", "WORKFLOWS_DIR": dir},
+		{"ORPHEUS_BASE_URL": "http://orpheus:8080", "WORKFLOWS_DIR": dir, "AUTO_CONTINUE_FROM": ""},
+	} {
+		_, err := load(func(k string) (string, bool) { v, ok := env[k]; return v, ok })
+		if err == nil || !strings.Contains(err.Error(), "AUTO_CONTINUE_FROM is required") {
+			t.Fatalf("expected activation cutoff to be required, got %v", err)
+		}
+	}
+	settings := map[string]string{"WORKFLOWS_DIR": dir, "AUTO_CONTINUE_FROM": "2026-12-01T12:00:00Z"}
+	cfg, err := example(t, settings)
+	if err != nil || !*cfg.Workflows[0].AutoContinueSingleHumanThreads || cfg.AutoContinueFrom.Format(time.RFC3339) != settings["AUTO_CONTINUE_FROM"] {
+		t.Fatal("expected enabled continuation with the installation cutoff", err)
+	}
+	writeWorkflow(t, dir, "assistant.md", strings.Replace(base, "---\n", "---\nauto_continue_single_human_threads: false\n", 1))
+	settings["AUTO_CONTINUE_FROM"] = ""
+	cfg, err = example(t, settings)
+	if err != nil || *cfg.Workflows[0].AutoContinueSingleHumanThreads {
+		t.Fatal("explicit false must allow an unset cutoff", err)
+	}
+	settings["AUTO_CONTINUE_FROM"] = "now"
+	if _, err := example(t, settings); err == nil {
+		t.Fatal("relative cutoff accepted")
 	}
 }

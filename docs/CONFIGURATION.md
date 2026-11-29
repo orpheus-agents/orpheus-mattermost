@@ -17,6 +17,7 @@ workflow IDs, and overlapping routes are errors.
 | `ORPHEUS_API_KEY` | Required for serving | Orpheus bearer credential |
 | `AGENTBOX_API_KEY` | Unset | Enables SDK preparation of attachment clarifications |
 | `AGENTBOX_API_URL` | SDK default | Optional endpoint override; has no effect without the key |
+| `AUTO_CONTINUE_FROM` | Required for implicit continuation | Fixed UTC RFC3339 time when the installation first enables implicit continuation |
 | `WORKFLOWS_DIR` | `workflows` | Directory of workflow Markdown files |
 | `LISTEN_ADDR` | `:8080` | Health/readiness/metrics listener |
 | `HTTP_TIMEOUT` | `30s` | API request timeout |
@@ -153,6 +154,7 @@ semantic setting.
 | `direct_messages` | `false` | One DM owner; messages from other allowed authors need no mention |
 | `private_channels`, `group_messages` | `false` | Explicit opt-in for private/group channels |
 | `start_on_mention` | `true` | Require a mention or configured name to start a new channel thread |
+| `auto_continue_single_human_threads` | `true` | Let the sole human author reply without an address after a published Orpheus answer in a public thread |
 | `trigger_names` | `[]` | Literal names accepted at the beginning of a post |
 | `trigger_name_regex` | `""` | Go regular expression for names at the beginning of a post |
 | `trigger_bot_ids` | `[]` | Allow listed external bots/webhooks; the connector's own bot follows the self-trigger rule below |
@@ -276,8 +278,16 @@ and reload workflows. Rejected input is retried under the new effective revision
 without restarting the connector. Rejection notices are deduplicated by revision,
 reason and input.
 
-Subsequent channel requests require a mention or configured name even when
-`start_on_mention=false`.
+In a public thread, the sole human author can continue without an address after
+Orpheus publishes its first answer. This counts authors of the root and visible
+replies, excluding bots, webhooks and system posts. A progress post or a
+technical notice does not open this mode. Outside this case, subsequent
+channel requests require an address even when `start_on_mention=false`.
+
+Set `AUTO_CONTINUE_FROM` once to the installation's activation time in UTC
+RFC3339 and keep it stable across restarts and upgrades. Configuration validation
+requires it whenever a workflow enables implicit continuation. The cutoff applies
+in addition to `reconcile_from` and does not affect ordinary triggers.
 Orpheus owns sandbox pauses and expires old paused sandboxes. Budget exhaustion,
 sandbox deletion, lost sandbox/context, and revision changes can replace the
 session on the next request. See [session continuation](CONTINUATION.md).

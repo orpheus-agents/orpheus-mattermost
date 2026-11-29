@@ -18,6 +18,7 @@ cat >> "$smoke_tmp/app.env" <<'ENV'
 ORPHEUS_BASE_URL=http://deps:8080
 ORPHEUS_API_KEY=test
 MATTERMOST_BOT_TOKEN=test
+AUTO_CONTINUE_FROM=2026-12-01T12:00:00Z
 ENV
 mkdir "$smoke_tmp/workflows"
 sed 's|https://chat.example.com|http://deps:8080|' workflows/assistant.md > "$smoke_tmp/workflows/assistant.md"
