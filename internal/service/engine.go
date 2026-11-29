@@ -444,6 +444,10 @@ func (e *Engine) reconcile(ctx context.Context, w config.Workflow, key conversat
 	rejected, rejectedTransfers := p.Rejected(w.EffectiveRevision)
 	posts := slices.DeleteFunc(slices.Clone(p.Posts), func(post mattermost.Post) bool { return rejected[post.ID] })
 	builder := conversation.Builder{Source: e.MM, Config: e.Config, Workflow: w, Bot: e.Bot}
+	if channel.Type == "O" && w.AutoContinueSingleHumanThreads != nil && *w.AutoContinueSingleHumanThreads {
+		builder.ThreadPosts = p.Posts
+		builder.FirstAnswerAt = p.FirstAnswerAt(snapshot)
+	}
 	env, messages, buildErr := builder.BuildMessages(ctx, key, channel, posts, snapshot, initial, time.Now())
 	predecessor := ""
 	if latest != nil {

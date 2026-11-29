@@ -1,0 +1,42 @@
+package conversation
+
+import (
+	"strings"
+	"time"
+
+	"github.com/orpheus-agents/orpheus-mattermost/internal/config"
+	"github.com/orpheus-agents/orpheus-mattermost/internal/mattermost"
+)
+
+// AutoContinueCandidate is the part of the admission rule that a single post can prove.
+func AutoContinueCandidate(p mattermost.Post, channel mattermost.Channel, w config.Workflow, bot mattermost.User, from time.Time) bool {
+	return channel.Type == "O" && w.AutoContinueSingleHumanThreads != nil && *w.AutoContinueSingleHumanThreads &&
+		p.RootID != "" && p.CreateAt >= from.UnixMilli() && humanAuthoredPost(p, bot.ID) &&
+		(strings.TrimSpace(p.Message) != "" || len(p.FileIDs) > 0)
+}
+
+func humanAuthoredPost(p mattermost.Post, botID string) bool {
+	return p.DeleteAt == 0 && p.UserID != "" && p.UserID != botID &&
+		p.Props["from_webhook"] == nil && !strings.HasPrefix(p.Type, "system_")
+}
+
+func singleHumanAuthor(posts []mattermost.Post, botID string, userFor func(string) (mattermost.User, error)) string {
+	var human string
+	for _, post := range posts {
+		if !humanAuthoredPost(post, botID) || post.UserID == human {
+			continue
+		}
+		user, err := userFor(post.UserID)
+		if err != nil || user.ID != post.UserID {
+			return ""
+		}
+		if user.IsBot {
+			continue
+		}
+		if human != "" {
+			return ""
+		}
+		human = user.ID
+	}
+	return human
+}

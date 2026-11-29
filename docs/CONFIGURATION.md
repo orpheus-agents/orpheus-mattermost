@@ -153,6 +153,7 @@ semantic setting.
 | `direct_messages` | `false` | One DM owner; messages from other allowed authors need no mention |
 | `private_channels`, `group_messages` | `false` | Explicit opt-in for private/group channels |
 | `start_on_mention` | `true` | Require a mention or configured name to start a new channel thread |
+| `auto_continue_single_human_threads` | `true` | Let the sole human author reply without an address after a published Orpheus answer in a public thread |
 | `trigger_names` | `[]` | Literal names accepted at the beginning of a post |
 | `trigger_name_regex` | `""` | Go regular expression for names at the beginning of a post |
 | `trigger_bot_ids` | `[]` | Allow listed external bots/webhooks; the connector's own bot follows the self-trigger rule below |
@@ -276,8 +277,17 @@ and reload workflows. Rejected input is retried under the new effective revision
 without restarting the connector. Rejection notices are deduplicated by revision,
 reason and input.
 
-Subsequent channel requests require a mention or configured name even when
-`start_on_mention=false`.
+In a public thread, the sole human author can continue without an address after
+Orpheus publishes its first answer. This counts authors of the root and visible
+replies, excluding bots, webhooks and system posts. A progress post or a
+technical notice does not open this mode. Outside this case, subsequent
+channel requests require an address even when `start_on_mention=false`.
+
+On upgrade, set the optional process environment variable `AUTO_CONTINUE_FROM`
+to a fixed UTC RFC3339 timestamp to exclude replies created before rollout from
+implicit continuation. Keep it stable across restarts. Ordinary triggers continue
+to use `reconcile_from`. When the process cutoff is unset, the workflow's
+`reconcile_from` is the lower bound for all requests.
 Orpheus owns sandbox pauses and expires old paused sandboxes. Budget exhaustion,
 sandbox deletion, lost sandbox/context, and revision changes can replace the
 session on the next request. See [session continuation](CONTINUATION.md).
