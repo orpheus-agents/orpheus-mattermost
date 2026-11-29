@@ -105,9 +105,6 @@ type Config struct {
 	AutoContinueFrom   time.Time
 }
 
-// Keep the original rollout boundary across upgrades so old passive replies are never admitted on startup.
-const defaultAutoContinueFrom = "2026-11-29T16:15:00Z"
-
 var namePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,79}$`)
 var envPattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 var profileTagPattern = regexp.MustCompile(`^[a-z][a-z0-9_-]*$`)
@@ -134,15 +131,13 @@ func load(lookup func(string) (string, bool)) (Config, error) {
 		WorkflowsDir:   value("WORKFLOWS_DIR", "workflows"),
 		Listen:         value("LISTEN_ADDR", ":8080"),
 	}
-	raw := value("AUTO_CONTINUE_FROM", defaultAutoContinueFrom)
-	if raw == "" {
-		raw = defaultAutoContinueFrom
+	if raw := value("AUTO_CONTINUE_FROM", ""); raw != "" {
+		from, err := time.Parse(time.RFC3339, raw)
+		if err != nil || from.Location() != time.UTC {
+			return Config{}, errors.New("AUTO_CONTINUE_FROM must be fixed RFC3339 UTC")
+		}
+		cfg.AutoContinueFrom = from
 	}
-	from, err := time.Parse(time.RFC3339, raw)
-	if err != nil || from.Location() != time.UTC {
-		return Config{}, errors.New("AUTO_CONTINUE_FROM must be fixed RFC3339 UTC")
-	}
-	cfg.AutoContinueFrom = from
 	if strings.TrimSpace(cfg.WorkflowsDir) == "" || strings.TrimSpace(cfg.Listen) == "" {
 		return Config{}, errors.New("WORKFLOWS_DIR and LISTEN_ADDR must not be empty")
 	}
@@ -348,6 +343,9 @@ func (c *Config) validate() error {
 		}
 		if w.AutoContinueSingleHumanThreads == nil {
 			w.AutoContinueSingleHumanThreads = new(true)
+		}
+		if *w.AutoContinueSingleHumanThreads && c.AutoContinueFrom.IsZero() {
+			return errors.New("AUTO_CONTINUE_FROM is required when auto_continue_single_human_threads is enabled")
 		}
 		if w.SendCommentary == nil {
 			w.SendCommentary = new(true)

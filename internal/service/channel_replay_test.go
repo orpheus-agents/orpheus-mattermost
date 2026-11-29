@@ -277,6 +277,7 @@ func TestNamedReplyThroughWebSocketAndReplay(t *testing.T) {
 				t.Fatal(err)
 			}
 			t.Setenv("WORKFLOWS_DIR", dir)
+			t.Setenv("AUTO_CONTINUE_FROM", "2026-12-01T12:00:00Z")
 			cfg, err := config.Load()
 			if err != nil {
 				t.Fatal(err)

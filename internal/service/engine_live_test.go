@@ -46,6 +46,7 @@ func TestLiveOrpheusImagesAndOutput(t *testing.T) {
 	defer cancel()
 	t.Setenv("ORPHEUS_BASE_URL", "http://orpheus:8080")
 	t.Setenv("WORKFLOWS_DIR", "../../workflows")
+	t.Setenv("AUTO_CONTINUE_FROM", "2026-12-01T12:00:00Z")
 	cfg, err := config.Load()
 	if err != nil {
 		t.Fatal(err)

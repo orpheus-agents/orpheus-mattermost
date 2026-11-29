@@ -17,6 +17,7 @@ workflow IDs, and overlapping routes are errors.
 | `ORPHEUS_API_KEY` | Required for serving | Orpheus bearer credential |
 | `AGENTBOX_API_KEY` | Unset | Enables SDK preparation of attachment clarifications |
 | `AGENTBOX_API_URL` | SDK default | Optional endpoint override; has no effect without the key |
+| `AUTO_CONTINUE_FROM` | Required for implicit continuation | Fixed UTC RFC3339 time when the installation first enables implicit continuation |
 | `WORKFLOWS_DIR` | `workflows` | Directory of workflow Markdown files |
 | `LISTEN_ADDR` | `:8080` | Health/readiness/metrics listener |
 | `HTTP_TIMEOUT` | `30s` | API request timeout |
@@ -283,11 +284,10 @@ replies, excluding bots, webhooks and system posts. A progress post or a
 technical notice does not open this mode. Outside this case, subsequent
 channel requests require an address even when `start_on_mention=false`.
 
-Implicit continuation has a fixed rollout cutoff that applies even when
-`AUTO_CONTINUE_FROM` is unset or empty. Set this optional process variable to
-a fixed UTC RFC3339 timestamp for a later rollout and keep it stable across
-restarts. The cutoff applies in addition to `reconcile_from` and does not
-affect ordinary triggers.
+Set `AUTO_CONTINUE_FROM` once to the installation's activation time in UTC
+RFC3339 and keep it stable across restarts and upgrades. Configuration validation
+requires it whenever a workflow enables implicit continuation. The cutoff applies
+in addition to `reconcile_from` and does not affect ordinary triggers.
 Orpheus owns sandbox pauses and expires old paused sandboxes. Budget exhaustion,
 sandbox deletion, lost sandbox/context, and revision changes can replace the
 session on the next request. See [session continuation](CONTINUATION.md).

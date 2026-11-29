@@ -34,15 +34,14 @@ func TestAutoContinueThroughWebSocketAndReplay(t *testing.T) {
 				ID: run.FinalMessageID, RunID: run.ID, Role: "assistant", Kind: "answer", Text: "Done", Position: 1,
 			})
 			reconcile()
-			// Reconcile an old visible answer and replies on both sides of the
-			// built-in rollout boundary without an environment override.
-			mm.posts[1].CreateAt = e.Config.AutoContinueFrom.UnixMilli() - 2
-			answer := mm.posts[1]
+			// Simulate an installation with historical posts before its rollout.
+			cutoff := e.Config.AutoContinueFrom
+			mm.posts[1].CreateAt = cutoff.Add(-2 * time.Hour).UnixMilli()
 			reply := mattermost.Post{ID: "ssssssssssssssssssssssssss", RootID: key.Root, ChannelID: key.Channel,
-				UserID: mm.posts[0].UserID, Message: "One more thing", CreateAt: answer.CreateAt + 2}
+				UserID: mm.posts[0].UserID, Message: "One more thing", CreateAt: cutoff.Add(time.Millisecond).UnixMilli()}
 			old := reply
 			old.ID = "oooooooooooooooooooooooooo"
-			old.CreateAt--
+			old.CreateAt = cutoff.Add(-time.Hour).UnixMilli()
 			old.EditAt = reply.CreateAt + 1
 			mm.posts = append(mm.posts, old, reply)
 			r := discoveryRuntime(t, api)

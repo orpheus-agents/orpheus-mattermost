@@ -122,6 +122,7 @@ func builder(t *testing.T) (Builder, Key, *contextSource) {
 	t.Helper()
 	t.Setenv("ORPHEUS_BASE_URL", "http://orpheus:8080")
 	t.Setenv("WORKFLOWS_DIR", "../../workflows")
+	t.Setenv("AUTO_CONTINUE_FROM", "2026-12-01T12:00:00Z")
 	c, e := config.Load()
 	if e != nil {
 		t.Fatal(e)

@@ -14,8 +14,9 @@ import (
 func example(t *testing.T, changes map[string]string) (Config, error) {
 	t.Helper()
 	env := map[string]string{
-		"ORPHEUS_BASE_URL": "http://orpheus:8080",
-		"WORKFLOWS_DIR":    "../../workflows",
+		"AUTO_CONTINUE_FROM": "2026-12-01T12:00:00Z",
+		"ORPHEUS_BASE_URL":   "http://orpheus:8080",
+		"WORKFLOWS_DIR":      "../../workflows",
 	}
 	maps.Copy(env, changes)
 	return load(func(k string) (string, bool) { v, ok := env[k]; return v, ok })
@@ -414,24 +415,25 @@ func TestAutoContinueConfig(t *testing.T) {
 	dir := t.TempDir()
 	base := workflowText(t)
 	writeWorkflow(t, dir, "assistant.md", base)
-	for _, settings := range []map[string]string{
-		{"WORKFLOWS_DIR": dir},
-		{"WORKFLOWS_DIR": dir, "AUTO_CONTINUE_FROM": ""},
+	for _, env := range []map[string]string{
+		{"ORPHEUS_BASE_URL": "http://orpheus:8080", "WORKFLOWS_DIR": dir},
+		{"ORPHEUS_BASE_URL": "http://orpheus:8080", "WORKFLOWS_DIR": dir, "AUTO_CONTINUE_FROM": ""},
 	} {
-		cfg, err := example(t, settings)
-		if err != nil || cfg.AutoContinueFrom.Format(time.RFC3339) != defaultAutoContinueFrom {
-			t.Fatal("expected a fixed cutoff even without an override", err)
+		_, err := load(func(k string) (string, bool) { v, ok := env[k]; return v, ok })
+		if err == nil || !strings.Contains(err.Error(), "AUTO_CONTINUE_FROM is required") {
+			t.Fatalf("expected activation cutoff to be required, got %v", err)
 		}
 	}
-	settings := map[string]string{"WORKFLOWS_DIR": dir, "AUTO_CONTINUE_FROM": "2026-11-29T19:00:00Z"}
+	settings := map[string]string{"WORKFLOWS_DIR": dir, "AUTO_CONTINUE_FROM": "2026-12-01T12:00:00Z"}
 	cfg, err := example(t, settings)
 	if err != nil || !*cfg.Workflows[0].AutoContinueSingleHumanThreads || cfg.AutoContinueFrom.Format(time.RFC3339) != settings["AUTO_CONTINUE_FROM"] {
-		t.Fatal("expected enabled continuation with the configured cutoff", err)
+		t.Fatal("expected enabled continuation with the installation cutoff", err)
 	}
 	writeWorkflow(t, dir, "assistant.md", strings.Replace(base, "---\n", "---\nauto_continue_single_human_threads: false\n", 1))
+	settings["AUTO_CONTINUE_FROM"] = ""
 	cfg, err = example(t, settings)
 	if err != nil || *cfg.Workflows[0].AutoContinueSingleHumanThreads {
-		t.Fatal("explicit false must override the default", err)
+		t.Fatal("explicit false must allow an unset cutoff", err)
 	}
 	settings["AUTO_CONTINUE_FROM"] = "now"
 	if _, err := example(t, settings); err == nil {
