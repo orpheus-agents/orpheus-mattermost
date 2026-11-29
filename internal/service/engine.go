@@ -446,7 +446,10 @@ func (e *Engine) reconcile(ctx context.Context, w config.Workflow, key conversat
 	builder := conversation.Builder{Source: e.MM, Config: e.Config, Workflow: w, Bot: e.Bot}
 	if channel.Type == "O" && w.AutoContinueSingleHumanThreads != nil && *w.AutoContinueSingleHumanThreads {
 		builder.ThreadPosts = p.Posts
-		builder.FirstAnswerAt = p.FirstAnswerAt(snapshot)
+		builder.FirstAnswerAt, err = p.FirstAnswerAt(ctx, snapshot)
+		if err != nil {
+			return err
+		}
 	}
 	env, messages, buildErr := builder.BuildMessages(ctx, key, channel, posts, snapshot, initial, time.Now())
 	predecessor := ""

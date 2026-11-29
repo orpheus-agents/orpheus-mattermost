@@ -271,9 +271,9 @@ func (b Builder) buildMessages(ctx context.Context, key Key, channel mattermost.
 		}
 		return u, err
 	}
-	var threadHuman func() string
+	var threadHuman func() (string, error)
 	if existing && !b.FirstAnswerAt.IsZero() {
-		threadHuman = sync.OnceValue(func() string {
+		threadHuman = sync.OnceValues(func() (string, error) {
 			return singleHumanAuthor(b.ThreadPosts, b.Bot.ID, userFor)
 		})
 	}
@@ -287,9 +287,16 @@ func (b Builder) buildMessages(ctx context.Context, key Key, channel mattermost.
 		if err != nil {
 			return Envelope{}, nil, err
 		}
-		if b.Trigger(p, channel, existing, u) ||
-			threadHuman != nil && !u.IsBot && p.CreateAt > b.FirstAnswerAt.UnixMilli() &&
-				AutoContinueCandidate(p, channel, b.Workflow, b.Bot, b.Config.AutoContinueFrom) && p.UserID == threadHuman() {
+		trigger := b.Trigger(p, channel, existing, u)
+		if !trigger && threadHuman != nil && !u.IsBot && p.CreateAt > b.FirstAnswerAt.UnixMilli() &&
+			AutoContinueCandidate(p, channel, b.Workflow, b.Bot, b.Config.AutoContinueFrom) {
+			human, err := threadHuman()
+			if err != nil {
+				return Envelope{}, nil, err
+			}
+			trigger = p.UserID == human
+		}
+		if trigger {
 			if transferred != nil {
 				pendingTriggers[p.ID] = true
 			} else {

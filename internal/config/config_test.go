@@ -414,7 +414,16 @@ func TestAutoContinueConfig(t *testing.T) {
 	dir := t.TempDir()
 	base := workflowText(t)
 	writeWorkflow(t, dir, "assistant.md", base)
-	settings := map[string]string{"WORKFLOWS_DIR": dir, "AUTO_CONTINUE_FROM": "2026-11-29T13:00:00Z"}
+	for _, settings := range []map[string]string{
+		{"WORKFLOWS_DIR": dir},
+		{"WORKFLOWS_DIR": dir, "AUTO_CONTINUE_FROM": ""},
+	} {
+		cfg, err := example(t, settings)
+		if err != nil || cfg.AutoContinueFrom.Format(time.RFC3339) != defaultAutoContinueFrom {
+			t.Fatal("expected a fixed cutoff even without an override", err)
+		}
+	}
+	settings := map[string]string{"WORKFLOWS_DIR": dir, "AUTO_CONTINUE_FROM": "2026-11-29T19:00:00Z"}
 	cfg, err := example(t, settings)
 	if err != nil || !*cfg.Workflows[0].AutoContinueSingleHumanThreads || cfg.AutoContinueFrom.Format(time.RFC3339) != settings["AUTO_CONTINUE_FROM"] {
 		t.Fatal("expected enabled continuation with the configured cutoff", err)

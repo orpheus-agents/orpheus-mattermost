@@ -283,11 +283,11 @@ replies, excluding bots, webhooks and system posts. A progress post or a
 technical notice does not open this mode. Outside this case, subsequent
 channel requests require an address even when `start_on_mention=false`.
 
-On upgrade, set the optional process environment variable `AUTO_CONTINUE_FROM`
-to a fixed UTC RFC3339 timestamp to exclude replies created before rollout from
-implicit continuation. Keep it stable across restarts. Ordinary triggers continue
-to use `reconcile_from`. When the process cutoff is unset, the workflow's
-`reconcile_from` is the lower bound for all requests.
+Implicit continuation has a fixed rollout cutoff that applies even when
+`AUTO_CONTINUE_FROM` is unset or empty. Set this optional process variable to
+a fixed UTC RFC3339 timestamp for a later rollout and keep it stable across
+restarts. The cutoff applies in addition to `reconcile_from` and does not
+affect ordinary triggers.
 Orpheus owns sandbox pauses and expires old paused sandboxes. Budget exhaustion,
 sandbox deletion, lost sandbox/context, and revision changes can replace the
 session on the next request. See [session continuation](CONTINUATION.md).

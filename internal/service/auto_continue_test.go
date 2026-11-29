@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"slices"
 	"testing"
 	"time"
@@ -33,6 +34,9 @@ func TestAutoContinueThroughWebSocketAndReplay(t *testing.T) {
 				ID: run.FinalMessageID, RunID: run.ID, Role: "assistant", Kind: "answer", Text: "Done", Position: 1,
 			})
 			reconcile()
+			// Reconcile an old visible answer and replies on both sides of the
+			// built-in rollout boundary without an environment override.
+			mm.posts[1].CreateAt = e.Config.AutoContinueFrom.UnixMilli() - 2
 			answer := mm.posts[1]
 			reply := mattermost.Post{ID: "ssssssssssssssssssssssssss", RootID: key.Root, ChannelID: key.Channel,
 				UserID: mm.posts[0].UserID, Message: "One more thing", CreateAt: answer.CreateAt + 2}
@@ -40,7 +44,6 @@ func TestAutoContinueThroughWebSocketAndReplay(t *testing.T) {
 			old.ID = "oooooooooooooooooooooooooo"
 			old.CreateAt--
 			old.EditAt = reply.CreateAt + 1
-			e.Config.AutoContinueFrom = time.UnixMilli(reply.CreateAt)
 			mm.posts = append(mm.posts, old, reply)
 			r := discoveryRuntime(t, api)
 			e = &Engine{Config: e.Config, MM: mm, API: api, Bot: e.Bot, SourceID: e.SourceID}
@@ -74,11 +77,16 @@ func TestAutoContinueThroughWebSocketAndReplay(t *testing.T) {
 
 type threadAuthorSource struct {
 	*fakeSource
-	externalBot string
+	externalBot   string
+	externalError error
 }
 
-func (s threadAuthorSource) User(ctx context.Context, id string) (mattermost.User, error) {
+func (s *threadAuthorSource) User(ctx context.Context, id string) (mattermost.User, error) {
 	if id == s.externalBot {
+		if err := s.externalError; err != nil {
+			s.externalError = nil
+			return mattermost.User{}, err
+		}
 		return mattermost.User{ID: id, IsBot: true, Username: "external"}, nil
 	}
 	return s.fakeSource.User(ctx, id)
@@ -114,7 +122,7 @@ func TestAutoContinueAdmission(t *testing.T) {
 				}
 			}
 			const bot = "bbbbbbbbbbbbbbbbbbbbbbbbbb"
-			e.MM = threadAuthorSource{fakeSource: mm, externalBot: bot}
+			e.MM = &threadAuthorSource{fakeSource: mm, externalBot: bot}
 			if tc.externalRoot {
 				mm.posts[0].UserID = bot
 				w.TriggerBotIDs = []string{bot}
@@ -132,6 +140,7 @@ func TestAutoContinueAdmission(t *testing.T) {
 			})
 			reconcile()
 			answer := mm.posts[1]
+			e.Config.AutoContinueFrom = time.UnixMilli(answer.CreateAt)
 			reply := mattermost.Post{ID: "ssssssssssssssssssssssssss", RootID: key.Root, ChannelID: key.Channel,
 				UserID: "hhhhhhhhhhhhhhhhhhhhhhhhhh", Message: "continue", CreateAt: answer.CreateAt + 1}
 			if tc.secondAtRoot {
@@ -169,5 +178,43 @@ func TestAutoContinueAdmission(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestAutoContinueRetriesHistoricalAuthorLookup(t *testing.T) {
+	e, api, mm, _, key := fixture(t)
+	w := e.Config.Workflows[0]
+	const bot = "bbbbbbbbbbbbbbbbbbbbbbbbbb"
+	w.TriggerBotIDs = []string{bot}
+	mm.posts[0].UserID = bot
+	source := &threadAuthorSource{fakeSource: mm, externalBot: bot}
+	e.MM = source
+	ch := mattermost.Channel{ID: key.Channel, Type: "O"}
+	reconcile := func() error { return e.Thread(t.Context(), w, key, ch, true) }
+	if err := reconcile(); err != nil {
+		t.Fatal(err)
+	}
+	session := &api.snapshot.Sessions[0]
+	run := &session.Runs[0]
+	run.Status, run.FinalMessageID = "completed", "answer"
+	session.Messages = append(session.Messages, conversation.Message{
+		ID: "answer", RunID: run.ID, Role: "assistant", Kind: "answer", Text: "Done", Position: 1,
+	})
+	if err := reconcile(); err != nil {
+		t.Fatal(err)
+	}
+	answerAt := mm.posts[1].CreateAt
+	e.Config.AutoContinueFrom = time.UnixMilli(answerAt)
+	mm.posts = append(mm.posts, mattermost.Post{
+		ID: "ssssssssssssssssssssssssss", RootID: key.Root, ChannelID: key.Channel,
+		UserID: "hhhhhhhhhhhhhhhhhhhhhhhhhh", CreateAt: answerAt + 1, Message: "continue",
+	})
+	rateLimit := &mattermost.HTTPError{Status: 429, RetryAfter: time.Second}
+	source.externalError = rateLimit
+	if err := reconcile(); !errors.Is(err, rateLimit) || len(api.submitted) != 1 {
+		t.Fatalf("expected reconciliation to retry the historical author lookup, got %v with %d submissions", err, len(api.submitted))
+	}
+	if err := reconcile(); err != nil || len(api.submitted) != 2 {
+		t.Fatalf("expected the reply after the lookup recovered, got %v with %d submissions", err, len(api.submitted))
 	}
 }

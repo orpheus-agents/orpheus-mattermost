@@ -1,13 +1,15 @@
 package delivery
 
 import (
+	"context"
+	"strings"
 	"time"
 
 	"github.com/orpheus-agents/orpheus-mattermost/internal/conversation"
 )
 
 // FirstAnswerAt finds the earliest published answer still visible in the thread.
-func (p *Publisher) FirstAnswerAt(snapshot conversation.Snapshot) time.Time {
+func (p *Publisher) FirstAnswerAt(ctx context.Context, snapshot conversation.Snapshot) (time.Time, error) {
 	type answerKey struct{ session, run, message string }
 	answers := make(map[answerKey]bool)
 	for _, s := range snapshot.Sessions {
@@ -25,13 +27,35 @@ func (p *Publisher) FirstAnswerAt(snapshot conversation.Snapshot) time.Time {
 	var first time.Time
 	for _, post := range p.Posts {
 		receipt, ok := p.receipt(post)
-		if !ok || post.RootID != p.Key.Root || !answers[answerKey{receipt.SessionID, receipt.RunID, receipt.MessageID}] {
+		at := time.UnixMilli(post.CreateAt)
+		if !ok || post.RootID != p.Key.Root || (!first.IsZero() && !at.Before(first)) {
 			continue
 		}
-		at := time.UnixMilli(post.CreateAt)
-		if first.IsZero() || at.Before(first) {
+		message, repair := strings.CutPrefix(receipt.MessageID, "attachment_repair:")
+		if repair {
+			original, artifactID, valid := strings.CutLast(message, ":")
+			if !valid || len(receipt.Attachments) != 1 || artifactID != receipt.Attachments[0].ArtifactID {
+				continue
+			}
+			message = original
+		}
+		if !answers[answerKey{receipt.SessionID, receipt.RunID, message}] {
+			continue
+		}
+		if !repair && strings.TrimSpace(post.Message) != "" {
 			first = at
+			continue
+		}
+		for _, artifact := range receipt.Attachments {
+			visible, err := p.verified(ctx, post, artifact)
+			if err != nil {
+				return time.Time{}, err
+			}
+			if visible {
+				first = at
+				break
+			}
 		}
 	}
-	return first
+	return first, nil
 }

@@ -20,23 +20,31 @@ func humanAuthoredPost(p mattermost.Post, botID string) bool {
 		p.Props["from_webhook"] == nil && !strings.HasPrefix(p.Type, "system_")
 }
 
-func singleHumanAuthor(posts []mattermost.Post, botID string, userFor func(string) (mattermost.User, error)) string {
+func singleHumanAuthor(posts []mattermost.Post, botID string, userFor func(string) (mattermost.User, error)) (string, error) {
 	var human string
 	for _, post := range posts {
 		if !humanAuthoredPost(post, botID) || post.UserID == human {
 			continue
 		}
 		user, err := userFor(post.UserID)
-		if err != nil || user.ID != post.UserID {
-			return ""
+		if err != nil {
+			switch mattermost.Status(err) {
+			case 403, 404:
+				return "", nil
+			default:
+				return "", err
+			}
+		}
+		if user.ID != post.UserID {
+			return "", nil
 		}
 		if user.IsBot {
 			continue
 		}
 		if human != "" {
-			return ""
+			return "", nil
 		}
 		human = user.ID
 	}
-	return human
+	return human, nil
 }
