@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -69,24 +68,14 @@ func TestTriggerPolicy(t *testing.T) {
 func id(n int) string { return fmt.Sprintf("%026d", n) }
 
 type contextSource struct {
-	mentionRecipients []string
-	mentionError      error
-	mentionCalls      int
-	posts             map[string]mattermost.Post
-	threads           int
-	users             map[string]mattermost.User
-	channels          map[string]mattermost.Channel
-	channelCalls      map[string]int
-	channelErrors     map[string]error
+	posts         map[string]mattermost.Post
+	threads       int
+	users         map[string]mattermost.User
+	channels      map[string]mattermost.Channel
+	channelCalls  map[string]int
+	channelErrors map[string]error
 }
 
-func (s *contextSource) MentionRecipientExists(_ context.Context, _ mattermost.Channel, _ mattermost.User, handles []string) (bool, error) {
-	s.mentionCalls++
-	if s.mentionError != nil {
-		return false, s.mentionError
-	}
-	return slices.ContainsFunc(handles, func(handle string) bool { return slices.Contains(s.mentionRecipients, handle) }), nil
-}
 func (s *contextSource) Post(_ context.Context, id string) (mattermost.Post, error) {
 	p, ok := s.posts[id]
 	if !ok {
@@ -168,44 +157,6 @@ func firstPostFrontMatter(t *testing.T, text string) map[string]any {
 		t.Fatal(err)
 	}
 	return fields
-}
-
-func TestBuildMessagesScopesRecipientLookupToBatch(t *testing.T) {
-	for _, tc := range []struct {
-		name    string
-		window  time.Duration
-		delay   time.Duration
-		inBatch bool
-	}{
-		{name: "same timestamp with zero window", inBatch: true},
-		{name: "later with zero window", delay: time.Millisecond},
-		{name: "at window boundary", window: time.Second, delay: time.Second, inBatch: true},
-		{name: "after window boundary", window: time.Second, delay: time.Second + time.Millisecond},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			b, key, source := builder(t)
-			b.Workflow.MessageBatchWindow = config.Duration(tc.window)
-			source.mentionError = &mattermost.HTTPError{Status: 429}
-			channel := mattermost.Channel{Type: "O"}
-			first := mattermost.Post{ID: key.Root, ChannelID: key.Channel, UserID: id(3), CreateAt: 1000, Message: "@orpheus first"}
-			later := mattermost.Post{ID: id(4), RootID: key.Root, ChannelID: key.Channel, UserID: id(3), CreateAt: first.CreateAt + tc.delay.Milliseconds(), Message: "@orpheus. second"}
-			now := time.Unix(10, 0)
-			env, _, err := b.BuildMessages(t.Context(), key, channel, []mattermost.Post{first, later}, Snapshot{}, true, now)
-			if tc.inBatch {
-				if env.Anchor != "" || mattermost.Status(err) != 429 {
-					t.Fatalf("expected retry of the same batch, anchor = %q, err = %v", env.Anchor, err)
-				}
-				return
-			}
-			if err != nil || env.Anchor != first.ID || !slices.Equal(env.TriggerIDs, []string{first.ID}) {
-				t.Fatalf("expected first trigger only, anchor = %q, triggers = %v, err = %v", env.Anchor, env.TriggerIDs, err)
-			}
-			env, _, err = b.BuildMessages(t.Context(), key, channel, []mattermost.Post{later}, Snapshot{}, true, now)
-			if env.Anchor != "" || mattermost.Status(err) != 429 {
-				t.Fatalf("expected retry of the next batch, anchor = %q, err = %v", env.Anchor, err)
-			}
-		})
-	}
 }
 
 func TestBuildMessagesKeepsPostsSeparate(t *testing.T) {
@@ -557,47 +508,5 @@ func TestTransferRestoresReferencesAndLaterAnswerWithoutPendingTriggers(t *testi
 	}
 	if !strings.Contains(text.String(), "NEXT_PENDING_REQUEST") || strings.Contains(text.String(), "PREVIOUS_FINAL_ANSWER") || strings.Contains(text.String(), "LATER_PASSIVE_CONTEXT") {
 		t.Fatal("next trigger lost or context repeated", text.String())
-	}
-}
-
-func TestTransferDefersPostWhenRecipientLookupFails(t *testing.T) {
-	b, key, source := builder(t)
-	b.Workflow.MessageBatchWindow = 0
-	channel := mattermost.Channel{ID: key.Channel, Type: "O"}
-	snapshot := Snapshot{Sessions: []Session{{}}}
-	clarification := mattermost.Post{ID: id(5), RootID: key.Root, ChannelID: key.Channel, UserID: id(3), CreateAt: 1000, Message: "@orpheus clarify"}
-	later := mattermost.Post{ID: id(6), RootID: key.Root, ChannelID: key.Channel, UserID: id(3), CreateAt: 2000, Message: "@orpheus. follow up"}
-	second := mattermost.Post{ID: id(7), RootID: key.Root, ChannelID: key.Channel, UserID: id(3), CreateAt: 3000, Message: "@orpheus. another request"}
-	third := mattermost.Post{ID: id(8), RootID: key.Root, ChannelID: key.Channel, UserID: id(3), CreateAt: 4000, Message: "@orpheus.: last request"}
-	passive := mattermost.Post{ID: id(9), RootID: key.Root, ChannelID: key.Channel, UserID: id(3), CreateAt: 5000, Message: "Context from the conversation"}
-	posts := []mattermost.Post{clarification, later, second, third, passive}
-	now := time.Unix(10, 0)
-	saved, messages, err := b.BuildMessages(t.Context(), key, channel, posts, snapshot, false, now)
-	if err != nil || saved.Anchor != clarification.ID || len(messages) != 1 {
-		t.Fatalf("expected a saved clarification, got anchor %q, messages %v, err %v", saved.Anchor, messages, err)
-	}
-
-	source.mentionError = &mattermost.HTTPError{Status: 429, RetryAfter: time.Minute}
-	got, body, err := b.RebuildTransfer(t.Context(), key, channel, posts, snapshot, saved, messages, now)
-	if err != nil || got.Anchor != saved.Anchor || got.WindowEnd != saved.WindowEnd ||
-		!slices.Equal(got.TriggerIDs, saved.TriggerIDs) || !slices.Equal(got.ContextIDs, []string{passive.ID}) ||
-		len(body) != 2 || body[0].PostID != passive.ID || !slices.Equal(body[1:], messages) {
-		t.Fatalf("expected frozen clarification with passive context, got anchor %q, context %v, messages %v, err %v", got.Anchor, got.ContextIDs, body, err)
-	}
-	if source.mentionCalls != 1 {
-		t.Fatalf("expected one lookup before rate limiting, got %d", source.mentionCalls)
-	}
-	metadata, err := json.Marshal(got)
-	if err != nil {
-		t.Fatal(err)
-	}
-	snapshot.Sessions = append(snapshot.Sessions, Session{Messages: []Message{{Role: "user", Delivery: "delivered", Metadata: metadata}}})
-	if _, _, err := b.BuildMessages(t.Context(), key, channel, posts, snapshot, false, now); mattermost.Status(err) != 429 {
-		t.Fatalf("expected the next admission to retry recipient lookup, got %v", err)
-	}
-	source.mentionError = nil
-	following, _, err := b.BuildMessages(t.Context(), key, channel, posts, snapshot, false, now)
-	if err != nil || following.Anchor != later.ID || !slices.Equal(following.TriggerIDs, []string{later.ID}) {
-		t.Fatalf("expected the deferred post to become the next trigger, got anchor %q, triggers %v, err %v", following.Anchor, following.TriggerIDs, err)
 	}
 }

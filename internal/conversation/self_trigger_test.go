@@ -16,8 +16,6 @@ func TestSelfTriggerPolicy(t *testing.T) {
 		reply, allowed, deleted, want bool
 	}{
 		{name: "root mention", message: "@OrPhEuS process task", want: true},
-		{name: "root mention with mixed punctuation", message: "@orpheus:- process task", want: true},
-		{name: "root mention with extended handle", message: "@orpheus:-remote process task"},
 		{name: "root without mention", message: "process task"},
 		{name: "root code mention", message: "`@orpheus` process task"},
 		{name: "reply mention", message: "@orpheus process task", reply: true},

@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
-	"net/http"
 	"net/url"
 	"regexp"
 	"slices"
@@ -62,7 +61,10 @@ func Mention(body string, names []string) bool {
 					}
 					valid = valid && slashes%2 == 0
 				}
-				valid = valid && !continuesMention(strings.TrimLeft(s[end:], mentionSuffix))
+				if end < len(s) {
+					next, _ := utf8.DecodeRuneInString(s[end:])
+					valid = valid && !unicode.IsLetter(next) && !unicode.IsDigit(next) && next != '_' && next != '-'
+				}
 				if valid {
 					found = true
 					return ast.WalkStop, nil
@@ -82,7 +84,6 @@ type ContextSource interface {
 	Post(context.Context, string) (mattermost.Post, error)
 	Thread(context.Context, string) ([]mattermost.Post, error)
 	User(context.Context, string) (mattermost.User, error)
-	MentionRecipientExists(context.Context, mattermost.Channel, mattermost.User, []string) (bool, error)
 	Channel(context.Context, string) (mattermost.Channel, error)
 	Files(context.Context, string) ([]mattermost.FileInfo, error)
 }
@@ -121,8 +122,6 @@ func SelfTrigger(p mattermost.Post, bot mattermost.User) bool {
 	return p.UserID == bot.ID && p.RootID == "" && Mention(p.Message, []string{bot.Username})
 }
 
-// Trigger checks local admission rules. BuildMessages resolves ambiguous
-// recipients before accepting a post as an input.
 func (b Builder) Trigger(p mattermost.Post, channel mattermost.Channel, existing bool, user mattermost.User) bool {
 	if p.DeleteAt != 0 || strings.HasPrefix(p.Type, "system_") || p.Type == "system_ephemeral" {
 		return false
@@ -130,15 +129,8 @@ func (b Builder) Trigger(p mattermost.Post, channel mattermost.Channel, existing
 	if p.UserID == b.Bot.ID {
 		return SelfTrigger(p, b.Bot)
 	}
-	if user.IsBot || p.Props["from_webhook"] != nil {
-		if !slices.Contains(b.Workflow.TriggerBotIDs, p.UserID) {
-			return false
-		}
-	} else {
-		handle := leadingMention(p.Message)
-		if definitelyOtherRecipient(handle, b.Bot.Username) {
-			return !broadcastMention(handle) && matchesConfiguredAddress(p.Message, b.Workflow)
-		}
+	if (user.IsBot || p.Props["from_webhook"] != nil) && !slices.Contains(b.Workflow.TriggerBotIDs, p.UserID) {
+		return false
 	}
 	if strings.TrimSpace(p.Message) == "" && len(p.FileIDs) == 0 {
 		return false
@@ -285,16 +277,10 @@ func (b Builder) buildMessages(ctx context.Context, key Key, channel mattermost.
 			return singleHumanAuthor(b.ThreadPosts, b.Bot.ID, userFor)
 		})
 	}
-	otherRecipients := map[[2]string]bool{}
-	recipientRateLimited := false
-	batchWindow := b.Workflow.MessageBatchWindow.Value()
-	// Transfers rebuild context from the entire fetched thread. Normal
-	// admission narrows the window as soon as the first trigger is accepted.
-	var end int64 = math.MaxInt64
-	var triggers []mattermost.Post
-	deferredPosts := map[string]bool{}
+	var candidates []mattermost.Post
+	pendingTriggers := map[string]bool{}
 	for _, p := range posts {
-		if p.CreateAt > end || p.DeleteAt != 0 || p.UserID == b.Bot.ID && !SelfTrigger(p, b.Bot) || strings.HasPrefix(p.Type, "system_") || p.CreateAt < b.Workflow.Since.UnixMilli() || known[p.ID] {
+		if p.DeleteAt != 0 || p.UserID == b.Bot.ID && !SelfTrigger(p, b.Bot) || strings.HasPrefix(p.Type, "system_") || p.CreateAt < b.Workflow.Since.UnixMilli() || known[p.ID] {
 			continue
 		}
 		u, err := userFor(p.UserID)
@@ -310,42 +296,13 @@ func (b Builder) buildMessages(ctx context.Context, key Key, channel mattermost.
 			}
 			trigger = p.UserID == human
 		}
-		if trigger && !u.IsBot && humanAuthoredPost(p, b.Bot.ID) {
-			handle := leadingMention(p.Message)
-			if possible := competingRecipients(handle, b.Bot.Username); len(possible) > 0 {
-				recipientKey := [2]string{handle, p.UserID}
-				other, checked := otherRecipients[recipientKey]
-				if !checked {
-					if recipientRateLimited {
-						deferredPosts[p.ID] = true
-						continue
-					}
-					other, err = b.Source.MentionRecipientExists(ctx, channel, u, possible)
-					if err != nil {
-						if transferred == nil || ctx.Err() != nil {
-							return Envelope{}, nil, err
-						}
-						// Leave unresolved posts for admission after the saved clarification.
-						recipientRateLimited = mattermost.Status(err) == http.StatusTooManyRequests
-						deferredPosts[p.ID] = true
-						continue
-					}
-					otherRecipients[recipientKey] = other
-				}
-				trigger = !other
+		if trigger {
+			if transferred != nil {
+				pendingTriggers[p.ID] = true
+			} else {
+				candidates = append(candidates, p)
 			}
 		}
-		if !trigger {
-			continue
-		}
-		if transferred != nil {
-			deferredPosts[p.ID] = true
-			continue
-		}
-		if len(triggers) == 0 {
-			end = p.CreateAt + batchWindow.Milliseconds()
-		}
-		triggers = append(triggers, p)
 	}
 	frozenPosts := map[string]bool{}
 	if transferred != nil {
@@ -356,12 +313,21 @@ func (b Builder) buildMessages(ctx context.Context, key Key, channel mattermost.
 				frozenPosts[version.ID] = true
 			}
 		}
-		triggers = []mattermost.Post{{ID: transferred.envelope.Anchor, CreateAt: now.UnixMilli()}}
+		candidates = []mattermost.Post{{ID: transferred.envelope.Anchor, CreateAt: now.UnixMilli()}}
 	}
-	if len(triggers) == 0 || transferred == nil && batchWindow > 0 && now.UnixMilli() < end {
+	if len(candidates) == 0 {
 		return Envelope{}, nil, nil
 	}
-	anchor := triggers[0]
+	anchor := candidates[0]
+	end := anchor.CreateAt + b.Workflow.MessageBatchWindow.Value().Milliseconds()
+	if transferred != nil {
+		// Posts are already bounded by the fetched thread. Do not depend on
+		// connector/Mattermost clock alignment when restoring the context.
+		end = math.MaxInt64
+	}
+	if transferred == nil && b.Workflow.MessageBatchWindow.Value() > 0 && now.UnixMilli() < end {
+		return Envelope{}, nil, nil
+	}
 	base := Envelope{Schema: 1, Source: key.Source, Workflow: key.Workflow, Revision: b.Workflow.EffectiveRevision, Channel: key.Channel, Root: key.Root, Anchor: anchor.ID, Kind: "initial", Render: Render{renderVersion, b.Workflow.MaxPostChars, *b.Workflow.SendCommentary}}
 	if !existing {
 		target, err := taggedProfile(anchor.Message, b.Workflow.ProfileByTag, b.Workflow.SandboxTemplate)
@@ -373,6 +339,12 @@ func (b Builder) buildMessages(ctx context.Context, key Key, channel mattermost.
 		base.TagTarget = target
 	} else if initial {
 		base.TagTarget = snapshot.Sessions[len(snapshot.Sessions)-1].TagTarget
+	}
+	var triggers []mattermost.Post
+	for _, p := range candidates {
+		if p.CreateAt <= end {
+			triggers = append(triggers, p)
+		}
 	}
 	fileCache := map[string][]mattermost.FileInfo{}
 	// Cache unavailable names too, including across request-budget retries.
@@ -417,7 +389,7 @@ func (b Builder) buildMessages(ctx context.Context, key Key, channel mattermost.
 			}
 			var eligible []mattermost.Post
 			for _, p := range posts {
-				if frozenPosts[p.ID] || deferredPosts[p.ID] {
+				if frozenPosts[p.ID] || pendingTriggers[p.ID] {
 					continue
 				}
 				if p.DeleteAt != 0 || p.CreateAt > cutoff || count < len(triggers) && (p.CreateAt == cutoff && p.ID >= triggers[count].ID) {
@@ -467,7 +439,7 @@ func (b Builder) buildMessages(ctx context.Context, key Key, channel mattermost.
 				totalBytes += len(value)
 			}
 			write := func(p mattermost.Post, origin string) error {
-				if seen[p.ID] || deferredPosts[p.ID] {
+				if seen[p.ID] || pendingTriggers[p.ID] {
 					return nil
 				}
 				seen[p.ID] = true

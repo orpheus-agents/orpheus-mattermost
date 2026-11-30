@@ -448,30 +448,25 @@ func (e *Engine) reconcile(ctx context.Context, w config.Workflow, key conversat
 			return err
 		}
 	}
+	env, messages, buildErr := builder.BuildMessages(ctx, key, channel, posts, snapshot, initial, time.Now())
 	predecessor := ""
 	if latest != nil {
 		if last := latest.Latest(); last != nil {
 			predecessor = last.ID
 		}
 	}
-	var env conversation.Envelope
-	var messages []conversation.InputMessage
-	var buildErr error
-	var hasTransfer bool
 	if run == nil {
-		var pred string
-		env, messages, pred, hasTransfer = transfer(snapshot, rejectedTransfers)
-		if hasTransfer {
-			predecessor = pred
+		if t, body, pred, ok := transfer(snapshot, rejectedTransfers); ok {
 			if initial {
-				env, messages, buildErr = builder.RebuildTransfer(ctx, key, channel, posts, snapshot, env, messages, time.Now())
+				env, messages, buildErr = builder.RebuildTransfer(ctx, key, channel, posts, snapshot, t, body, time.Now())
 			} else {
+				env = t
 				env.Revision = w.EffectiveRevision
+				messages = body
+				buildErr = nil
 			}
+			predecessor = pred
 		}
-	}
-	if !hasTransfer {
-		env, messages, buildErr = builder.BuildMessages(ctx, key, channel, posts, snapshot, initial, time.Now())
 	}
 	e.queued(key, len(env.TriggerIDs))
 	if env.Anchor == "" {

@@ -225,12 +225,6 @@ trigger_name_regex: 'orpheus-[0-9]+'
 matches the expression. Either rule or an ordinary `@username` mention is
 enough. One post is accepted once even if several rules match.
 
-For human posts, the connector checks competing usernames or group handles
-when the opening `@mention` is ambiguous. Later mentions are parsed locally.
-For example, `Please check, @orpheus- today` can trigger `orpheus` even if an
-account named `orpheus-` exists. Start the post with `@orpheus-` to avoid
-triggering the bot in this case.
-
 A name must start the first line of an opening Markdown paragraph. Use plain
 text for the name, with optional leading spaces. The name must end at the end
 of the line or before whitespace or `,`, `:`, `!`, `?` or `…`. A period or a
@@ -289,28 +283,6 @@ Orpheus publishes its first answer. This counts authors of the root and visible
 replies, excluding bots, webhooks and system posts. A progress post or a
 technical notice does not open this mode. Outside this case, subsequent
 channel requests require an address even when `start_on_mention=false`.
-
-A human post starting with a plain `@handle` of another account, group, or
-broadcast recipient does not trigger the connector, even if Orpheus is
-mentioned later. Handles use ASCII letters, digits, periods, hyphens, and
-underscores. The bot's exact username takes precedence over punctuation.
-If trailing handle characters could be punctuation after the bot's name,
-the connector checks longer handles against Mattermost first. For example,
-`@orpheus.` addresses the bot `orpheus` if no visible recipient uses the exact
-handle `orpheus.`. Adjacent Unicode letters or numbers are part of the same
-token, so `@orpheusбот` does not address `orpheus`. An internal colon can be part
-of a shared-channel username, such as `@orpheus:remote`. The connector resolves
-the full handle, and a trailing colon can still serve as punctuation.
-A configured alias such as `@helper` can address the bot when it matches the
-opening-line rule and no visible active account or mentionable group owns the handle. Broadcast
-mentions such as `@channel` take precedence over aliases.
-
-Leading whitespace is ignored for a paragraph or Setext heading. An apparent
-mention inside indented or fenced code, or one preceded by Markdown markup
-or escape characters, does not count as a leading plain mention.
-
-An empty answer with no files produces no Mattermost post. Failure and
-attachment delivery notices still appear when applicable.
 
 Set `AUTO_CONTINUE_FROM` once to the installation's activation time in UTC
 RFC3339 and keep it stable across restarts and upgrades. Configuration validation
@@ -438,6 +410,9 @@ Scheduler metrics supplement these existing observations:
   threads that could not enter the full queue. Discovery waits instead of rejecting.
 
 The manager adds the same `source` label as on existing connector metrics.
+
+An empty answer with no files produces no Mattermost post. Failure and
+attachment delivery notices still appear when applicable.
 
 Published agent answers and progress messages may be edited in Mattermost.
 The connector preserves the edited text, including across restarts, and continues

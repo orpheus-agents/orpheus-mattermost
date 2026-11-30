@@ -11,15 +11,9 @@ before rebuilding unaccepted input. A run that was accepted and then failed with
 `sandbox_lost` is reported as failed and is not automatically rerun. Send a new
 request to continue.
 
-An undelivered clarification from a successfully completed run takes precedence
-over new requests in the thread. When the clarification moves to a new session,
-the connector preserves the saved input and rebuilds surrounding context and
-attachments. If Mattermost rate-limits recipient lookups during the rebuild,
-the connector defers posts with unresolved recipients to the next admission
-pass. The saved clarification can be submitted during the rate limit. Later
-recipient lookups wait until the server's `Retry-After` deadline, even if a
-successful transfer or a new event wakes the thread sooner. Input from failed
-or cancelled runs stays with the original run.
+An undelivered clarification from a successfully completed run can be transferred
+to the next run. When it moves to a new session, for example after sandbox expiry, the connector
+preserves the saved clarification and rebuilds surrounding context and attachments. It does not transfer input from failed or cancelled runs.
 
 Deploy Mattermost connector v0.6.3 or newer before starting a core worker with
 paused sandbox retention (Orpheus v0.7.0 or newer).
