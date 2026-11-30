@@ -71,6 +71,7 @@ func id(n int) string { return fmt.Sprintf("%026d", n) }
 type contextSource struct {
 	mentionRecipients []string
 	mentionError      error
+	mentionCalls      int
 	posts             map[string]mattermost.Post
 	threads           int
 	users             map[string]mattermost.User
@@ -80,6 +81,7 @@ type contextSource struct {
 }
 
 func (s *contextSource) MentionRecipientExists(_ context.Context, handles []string) (bool, error) {
+	s.mentionCalls++
 	if s.mentionError != nil {
 		return false, s.mentionError
 	}
@@ -565,18 +567,25 @@ func TestTransferDefersPostWhenRecipientLookupFails(t *testing.T) {
 	snapshot := Snapshot{Sessions: []Session{{}}}
 	clarification := mattermost.Post{ID: id(5), RootID: key.Root, ChannelID: key.Channel, UserID: id(3), CreateAt: 1000, Message: "@orpheus clarify"}
 	later := mattermost.Post{ID: id(6), RootID: key.Root, ChannelID: key.Channel, UserID: id(3), CreateAt: 2000, Message: "@orpheus. follow up"}
-	posts := []mattermost.Post{clarification, later}
+	second := mattermost.Post{ID: id(7), RootID: key.Root, ChannelID: key.Channel, UserID: id(3), CreateAt: 3000, Message: "@orpheus. another request"}
+	third := mattermost.Post{ID: id(8), RootID: key.Root, ChannelID: key.Channel, UserID: id(3), CreateAt: 4000, Message: "@orpheus.: last request"}
+	passive := mattermost.Post{ID: id(9), RootID: key.Root, ChannelID: key.Channel, UserID: id(3), CreateAt: 5000, Message: "Context from the conversation"}
+	posts := []mattermost.Post{clarification, later, second, third, passive}
 	now := time.Unix(10, 0)
 	saved, messages, err := b.BuildMessages(t.Context(), key, channel, posts, snapshot, false, now)
 	if err != nil || saved.Anchor != clarification.ID || len(messages) != 1 {
 		t.Fatalf("expected a saved clarification, got anchor %q, messages %v, err %v", saved.Anchor, messages, err)
 	}
 
-	source.mentionError = &mattermost.HTTPError{Status: 429}
+	source.mentionError = &mattermost.HTTPError{Status: 429, RetryAfter: time.Minute}
 	got, body, err := b.RebuildTransfer(t.Context(), key, channel, posts, snapshot, saved, messages, now)
 	if err != nil || got.Anchor != saved.Anchor || got.WindowEnd != saved.WindowEnd ||
-		!slices.Equal(got.TriggerIDs, saved.TriggerIDs) || !slices.Equal(body, messages) || slices.Contains(got.ContextIDs, later.ID) {
-		t.Fatalf("expected frozen clarification without the unresolved post, got anchor %q, context %v, messages %v, err %v", got.Anchor, got.ContextIDs, body, err)
+		!slices.Equal(got.TriggerIDs, saved.TriggerIDs) || !slices.Equal(got.ContextIDs, []string{passive.ID}) ||
+		len(body) != 2 || body[0].PostID != passive.ID || !slices.Equal(body[1:], messages) {
+		t.Fatalf("expected frozen clarification with passive context, got anchor %q, context %v, messages %v, err %v", got.Anchor, got.ContextIDs, body, err)
+	}
+	if source.mentionCalls != 1 {
+		t.Fatalf("expected one lookup before rate limiting, got %d", source.mentionCalls)
 	}
 	metadata, err := json.Marshal(got)
 	if err != nil {

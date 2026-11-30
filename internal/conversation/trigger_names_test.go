@@ -176,6 +176,8 @@ func TestHumanTriggerRespectsLeadingMention(t *testing.T) {
 		{name: "broadcast before open first request", message: "@channel привет", allowFirst: true},
 		{name: "actual bot before other", message: "@ORPHEUS, проверь @titov_v", want: true},
 		{name: "bot with punctuation", message: "@orpheus. Проверь", want: true},
+		{name: "non-leading bot mention with mixed punctuation", message: "Проверь, @orpheus:- пожалуйста", want: true},
+		{name: "non-leading extended handle", message: "Проверь, @orpheus:-remote пожалуйста"},
 		{name: "distinct dotted username", message: "@orpheus.example, cc @orpheus"},
 		{name: "Unicode letters extend bot token", message: "@orpheusбот help"},
 		{name: "Unicode after a dot extends bot token", message: "@orpheus.бот help"},

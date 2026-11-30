@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"net/http"
 	"net/url"
 	"regexp"
 	"slices"
@@ -61,7 +62,7 @@ func Mention(body string, names []string) bool {
 					}
 					valid = valid && slashes%2 == 0
 				}
-				valid = valid && !continuesMention(strings.TrimLeft(s[end:], ".:"))
+				valid = valid && !continuesMention(strings.TrimLeft(s[end:], mentionSuffix))
 				if valid {
 					found = true
 					return ast.WalkStop, nil
@@ -285,6 +286,7 @@ func (b Builder) buildMessages(ctx context.Context, key Key, channel mattermost.
 		})
 	}
 	otherRecipients := map[string]bool{}
+	recipientRateLimited := false
 	batchWindow := b.Workflow.MessageBatchWindow.Value()
 	// Transfers rebuild context from the entire fetched thread. Normal
 	// admission narrows the window as soon as the first trigger is accepted.
@@ -313,12 +315,17 @@ func (b Builder) buildMessages(ctx context.Context, key Key, channel mattermost.
 			if possible := competingRecipients(handle, b.Bot.Username); len(possible) > 0 {
 				other, checked := otherRecipients[handle]
 				if !checked {
+					if recipientRateLimited {
+						deferredPosts[p.ID] = true
+						continue
+					}
 					other, err = b.Source.MentionRecipientExists(ctx, possible)
 					if err != nil {
 						if transferred == nil || ctx.Err() != nil {
 							return Envelope{}, nil, err
 						}
 						// Leave unresolved posts for admission after the saved clarification.
+						recipientRateLimited = mattermost.Status(err) == http.StatusTooManyRequests
 						deferredPosts[p.ID] = true
 						continue
 					}
