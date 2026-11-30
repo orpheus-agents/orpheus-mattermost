@@ -45,7 +45,7 @@ func TestAutoContinueThroughWebSocketAndReplay(t *testing.T) {
 			old.EditAt = reply.CreateAt + 1
 			addressedElsewhere := reply
 			addressedElsewhere.ID = "dddddddddddddddddddddddddd"
-			addressedElsewhere.Message = "@titov_v, check the draft"
+			addressedElsewhere.Message = "@123support, check the draft"
 			mm.posts = append(mm.posts, old, addressedElsewhere, reply)
 			r := discoveryRuntime(t, api)
 			e = &Engine{Config: e.Config, MM: mm, API: api, Bot: e.Bot, SourceID: e.SourceID}

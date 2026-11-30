@@ -252,3 +252,46 @@ func TestWebSocketAuthenticationAndHint(t *testing.T) {
 		t.Fatal("WebSocket hint lost")
 	}
 }
+
+func TestMentionRecipientExists(t *testing.T) {
+	for _, tc := range []struct {
+		name, users, groups string
+		groupStatus         int
+		want                bool
+	}{
+		{name: "exact account", users: `[{"username":"orpheus."}]`, want: true},
+		{name: "mentionable group", users: "[]", groups: `[{"name":"orpheus.","allow_reference":true}]`, groupStatus: 200, want: true},
+		{name: "unmentionable group", users: "[]", groups: `[{"name":"orpheus.","allow_reference":false}]`, groupStatus: 200},
+		{name: "older server", users: "[]", groupStatus: 404},
+		{name: "retry rate limit", users: "[]", groupStatus: 429},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				var handles []string
+				if err := json.NewDecoder(r.Body).Decode(&handles); r.Method != http.MethodPost || err != nil || len(handles) != 1 || handles[0] != "orpheus." {
+					t.Errorf("unexpected lookup request: %s %s %v", r.Method, r.URL.Path, handles)
+				}
+				switch r.URL.Path {
+				case "/api/v4/users/usernames":
+					_, _ = fmt.Fprint(w, tc.users)
+				case "/api/v4/groups/names":
+					if tc.groupStatus == 0 {
+						t.Error("group lookup should be skipped after an exact user match")
+						w.WriteHeader(500)
+						return
+					}
+					w.WriteHeader(tc.groupStatus)
+					_, _ = fmt.Fprint(w, tc.groups)
+				default:
+					t.Errorf("unexpected endpoint %s", r.URL.Path)
+					w.WriteHeader(500)
+				}
+			}))
+			defer server.Close()
+			got, err := New(server.URL, "token", time.Second).MentionRecipientExists(t.Context(), []string{"orpheus."})
+			if got != tc.want || (err != nil) != (tc.groupStatus == 429) || err != nil && Status(err) != tc.groupStatus {
+				t.Fatalf("recipient exists = %t, want %t, err = %v", got, tc.want, err)
+			}
+		})
+	}
+}

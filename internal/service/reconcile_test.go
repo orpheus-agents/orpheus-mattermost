@@ -66,6 +66,8 @@ type fakeSource struct {
 	calls int
 }
 
+func (*fakeSource) MentionRecipientExists(context.Context, []string) (bool, error) { return false, nil }
+
 func (f *fakeSource) Thread(context.Context, string) ([]mattermost.Post, error) { return f.posts, nil }
 func (f *fakeSource) User(_ context.Context, id string) (mattermost.User, error) {
 	return mattermost.User{ID: id, Username: "human", Email: f.email}, nil

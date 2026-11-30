@@ -284,9 +284,18 @@ replies, excluding bots, webhooks and system posts. A progress post or a
 technical notice does not open this mode. Outside this case, subsequent
 channel requests require an address even when `start_on_mention=false`.
 
-A human post that starts with a plain @mention of another account or group
-does not trigger the connector. The first mention is checked even if Orpheus
-is mentioned later in the same post. Leading whitespace is ignored.
+A human post starting with a plain `@handle` of another account, group, or
+broadcast recipient does not trigger the connector, even if Orpheus is
+mentioned later. Handles use ASCII letters, digits, periods, hyphens, and
+underscores. The bot's exact username takes precedence over punctuation.
+If trailing handle characters could be punctuation after the bot's name,
+the connector checks longer handles against Mattermost first. For example,
+`@orpheus.` addresses the bot `orpheus` if no visible recipient uses the exact
+handle `orpheus.`.
+
+Leading whitespace is ignored for a paragraph or Setext heading. An apparent
+mention inside indented or fenced code, or one preceded by Markdown markup
+or escape characters, does not count as a leading plain mention.
 
 An empty answer with no files produces no Mattermost post. Failure and
 attachment delivery notices still appear when applicable.

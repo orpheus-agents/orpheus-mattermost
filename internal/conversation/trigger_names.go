@@ -10,24 +10,52 @@ import (
 	"github.com/yuin/goldmark/text"
 )
 
-var leadingMention = regexp.MustCompile(`^@([A-Za-z][A-Za-z0-9_.-]*)`)
+var mentionPrefix = regexp.MustCompile(`^@([A-Za-z0-9_.-]+)`)
 
-// addressesSomeoneElse checks plain @mentions at the beginning of the post.
-func addressesSomeoneElse(body, username string) bool {
-	match := leadingMention.FindStringSubmatch(strings.TrimLeftFunc(body, unicode.IsSpace))
-	if match == nil || strings.EqualFold(strings.TrimRight(match[1], "."), username) {
-		return false
+func leadingMention(body string) string {
+	match := mentionPrefix.FindStringSubmatch(strings.TrimLeftFunc(body, unicode.IsSpace))
+	if match == nil {
+		return ""
 	}
-	// Indented Markdown code can also start with an apparent mention.
+	// A Setext heading is visible text. Indented Markdown code is not.
 	doc := proseMarkdown.Parser().Parse(text.NewReader([]byte(body)))
-	_, prose := doc.FirstChild().(*ast.Paragraph)
-	return prose
+	switch doc.FirstChild().(type) {
+	case *ast.Paragraph, *ast.Heading:
+		return strings.ToLower(match[1])
+	default:
+		return ""
+	}
+}
+
+func mentionsBotWithSuffix(handle, username string) bool {
+	suffix, ok := strings.CutPrefix(handle, strings.ToLower(username))
+	return username != "" && ok && strings.Trim(suffix, ".-_") == ""
+}
+
+func addressesSomeoneElse(body, username string) bool {
+	handle := leadingMention(body)
+	return handle != "" && !mentionsBotWithSuffix(handle, username)
+}
+
+// possibleLongerRecipients returns the known-handle alternatives before
+// interpreting trailing handle characters as punctuation on the bot's name.
+func possibleLongerRecipients(handle, username string) []string {
+	if !mentionsBotWithSuffix(handle, username) {
+		return nil
+	}
+	const maxGroupHandle = 64
+	var candidates []string
+	for end := min(len(handle), maxGroupHandle); end > len(username); end-- {
+		candidates = append(candidates, handle[:end])
+	}
+	return candidates
 }
 
 // AddressesBot tests the workflow's address forms for human and allowed
 // external bot posts. Self-triggering requires an explicit username mention.
 func AddressesBot(body string, workflow config.Workflow, username string) bool {
-	if strings.Contains(body, "@") && Mention(body, []string{username}) {
+	if strings.Contains(body, "@") &&
+		(Mention(body, []string{username}) || mentionsBotWithSuffix(leadingMention(body), username)) {
 		return true
 	}
 	if !workflow.HasTriggerNames() {

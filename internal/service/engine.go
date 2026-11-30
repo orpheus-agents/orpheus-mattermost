@@ -179,6 +179,9 @@ func (e *Engine) publish(ctx context.Context, p *delivery.Publisher, s conversat
 	defer func() { p.SkipAttachments = false }()
 	send := func(mid, text string, files []attachments.Artifact, allowTextEdits bool) error {
 		for _, part := range delivery.Parts(p.Key, s.ID, r.ID, mid, text, env.Render, files) {
+			if strings.TrimSpace(part.Text) == "" && (len(part.Receipt.Attachments) == 0 || p.SkipAttachments) {
+				continue
+			}
 			part.AllowTextEdits = allowTextEdits
 			if err := p.Publish(ctx, part); err != nil {
 				if !errors.Is(err, delivery.ErrUpload) {

@@ -84,6 +84,7 @@ type ContextSource interface {
 	Post(context.Context, string) (mattermost.Post, error)
 	Thread(context.Context, string) ([]mattermost.Post, error)
 	User(context.Context, string) (mattermost.User, error)
+	MentionRecipientExists(context.Context, []string) (bool, error)
 	Channel(context.Context, string) (mattermost.Channel, error)
 	Files(context.Context, string) ([]mattermost.FileInfo, error)
 }
@@ -281,6 +282,7 @@ func (b Builder) buildMessages(ctx context.Context, key Key, channel mattermost.
 			return singleHumanAuthor(b.ThreadPosts, b.Bot.ID, userFor)
 		})
 	}
+	otherRecipients := map[string]bool{}
 	var candidates []mattermost.Post
 	pendingTriggers := map[string]bool{}
 	for _, p := range posts {
@@ -299,6 +301,20 @@ func (b Builder) buildMessages(ctx context.Context, key Key, channel mattermost.
 				return Envelope{}, nil, err
 			}
 			trigger = p.UserID == human
+		}
+		if trigger && !u.IsBot && humanAuthoredPost(p, b.Bot.ID) {
+			handle := leadingMention(p.Message)
+			if possible := possibleLongerRecipients(handle, b.Bot.Username); len(possible) > 0 {
+				other, checked := otherRecipients[handle]
+				if !checked {
+					other, err = b.Source.MentionRecipientExists(ctx, possible)
+					if err != nil {
+						return Envelope{}, nil, err
+					}
+					otherRecipients[handle] = other
+				}
+				trigger = !other
+			}
 		}
 		if trigger {
 			if transferred != nil {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -68,14 +69,18 @@ func TestTriggerPolicy(t *testing.T) {
 func id(n int) string { return fmt.Sprintf("%026d", n) }
 
 type contextSource struct {
-	posts         map[string]mattermost.Post
-	threads       int
-	users         map[string]mattermost.User
-	channels      map[string]mattermost.Channel
-	channelCalls  map[string]int
-	channelErrors map[string]error
+	mentionRecipients []string
+	posts             map[string]mattermost.Post
+	threads           int
+	users             map[string]mattermost.User
+	channels          map[string]mattermost.Channel
+	channelCalls      map[string]int
+	channelErrors     map[string]error
 }
 
+func (s *contextSource) MentionRecipientExists(_ context.Context, handles []string) (bool, error) {
+	return slices.ContainsFunc(handles, func(handle string) bool { return slices.Contains(s.mentionRecipients, handle) }), nil
+}
 func (s *contextSource) Post(_ context.Context, id string) (mattermost.Post, error) {
 	p, ok := s.posts[id]
 	if !ok {
