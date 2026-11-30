@@ -43,7 +43,10 @@ func TestAutoContinueThroughWebSocketAndReplay(t *testing.T) {
 			old.ID = "oooooooooooooooooooooooooo"
 			old.CreateAt = cutoff.Add(-time.Hour).UnixMilli()
 			old.EditAt = reply.CreateAt + 1
-			mm.posts = append(mm.posts, old, reply)
+			addressedElsewhere := reply
+			addressedElsewhere.ID = "dddddddddddddddddddddddddd"
+			addressedElsewhere.Message = "@titov_v, check the draft"
+			mm.posts = append(mm.posts, old, addressedElsewhere, reply)
 			r := discoveryRuntime(t, api)
 			e = &Engine{Config: e.Config, MM: mm, API: api, Bot: e.Bot, SourceID: e.SourceID}
 			r.Engine = e
@@ -51,12 +54,16 @@ func TestAutoContinueThroughWebSocketAndReplay(t *testing.T) {
 			r.channels[key.Channel] = ch
 			r.Engine.MM = &channelReplaySource{MM: mm, channels: []mattermost.Channel{ch},
 				replay: func(context.Context, string, time.Time) ([]mattermost.Post, error) {
-					return []mattermost.Post{old, reply}, nil
+					return []mattermost.Post{old, addressedElsewhere, reply}, nil
 				}}
 			if transport == "websocket" {
 				r.event(mattermost.Event{Post: old})
 				if r.jobs[key] != nil {
 					t.Fatal("old reply entered the live queue")
+				}
+				r.event(mattermost.Event{Post: addressedElsewhere})
+				if r.jobs[key] != nil {
+					t.Fatal("reply addressed to another user entered the live queue")
 				}
 				r.event(mattermost.Event{Post: reply})
 			} else {

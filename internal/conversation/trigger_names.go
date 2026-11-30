@@ -1,6 +1,7 @@
 package conversation
 
 import (
+	"regexp"
 	"strings"
 	"unicode"
 
@@ -8,6 +9,20 @@ import (
 	"github.com/yuin/goldmark/ast"
 	"github.com/yuin/goldmark/text"
 )
+
+var leadingMention = regexp.MustCompile(`^@([A-Za-z][A-Za-z0-9_.-]*)`)
+
+// addressesSomeoneElse checks plain @mentions at the beginning of the post.
+func addressesSomeoneElse(body, username string) bool {
+	match := leadingMention.FindStringSubmatch(strings.TrimLeftFunc(body, unicode.IsSpace))
+	if match == nil || strings.EqualFold(strings.TrimRight(match[1], "."), username) {
+		return false
+	}
+	// Indented Markdown code can also start with an apparent mention.
+	doc := proseMarkdown.Parser().Parse(text.NewReader([]byte(body)))
+	_, prose := doc.FirstChild().(*ast.Paragraph)
+	return prose
+}
 
 // AddressesBot tests the workflow's address forms for human and allowed
 // external bot posts. Self-triggering requires an explicit username mention.

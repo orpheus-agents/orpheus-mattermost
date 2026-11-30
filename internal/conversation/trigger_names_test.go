@@ -160,3 +160,30 @@ func TestNamedTriggerAuthorPolicy(t *testing.T) {
 		t.Fatal("start_on_mention disabled the mention requirement outside the first request")
 	}
 }
+
+func TestHumanTriggerRespectsLeadingMention(t *testing.T) {
+	w := namedWorkflow(t, "trigger_names: [Орфей]")
+	b := Builder{Workflow: w, Bot: mattermost.User{ID: id(9), Username: "orpheus"}}
+	for _, tc := range []struct {
+		name, message    string
+		allowFirst, want bool
+	}{
+		{name: "other before explicit bot", message: " \n@titov_v, проверь. cc @orpheus"},
+		{name: "other before open first request", message: "@titov-v: посмотри", allowFirst: true},
+		{name: "broadcast before open first request", message: "@channel привет", allowFirst: true},
+		{name: "actual bot before other", message: "@ORPHEUS, проверь @titov_v", want: true},
+		{name: "bot with punctuation", message: "@orpheus. Проверь", want: true},
+		{name: "distinct dotted username", message: "@orpheus.example, cc @orpheus"},
+		{name: "named bot before other", message: "Орфей, помоги @titov_v", want: true},
+		{name: "indented code is passive context", message: "    @titov_v\n\n@orpheus помоги", want: true},
+		{name: "inline code is passive context", message: "`@titov_v` есть такой логин, @orpheus помоги", want: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			b.Workflow.StartOnMention = new(!tc.allowFirst)
+			p := mattermost.Post{UserID: id(3), Message: tc.message}
+			if got := b.Trigger(p, mattermost.Channel{Type: "O"}, !tc.allowFirst, mattermost.User{ID: p.UserID}); got != tc.want {
+				t.Fatalf("Trigger = %t, want %t", got, tc.want)
+			}
+		})
+	}
+}

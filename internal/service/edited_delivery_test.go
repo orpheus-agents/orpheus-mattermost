@@ -2,6 +2,7 @@ package service
 
 import (
 	"slices"
+	"strconv"
 	"testing"
 
 	"github.com/orpheus-agents/orpheus-mattermost/internal/conversation"
@@ -93,5 +94,41 @@ func TestEditingOldAnswerDoesNotBlockNewAnswer(t *testing.T) {
 	}
 	if mm.calls != 2 || mm.posts[1].Message != "corrected link" || mm.posts[len(mm.posts)-1].Message != "the link is fixed" || len(api.submitted) != 2 {
 		t.Fatal("old edit blocked new answer or replay duplicated work")
+	}
+}
+
+func TestCompletedEmptyAnswerDoesNotPostOrBlockNextRequest(t *testing.T) {
+	for _, answer := range []string{"", " \n\t"} {
+		t.Run("answer "+strconv.Quote(answer), func(t *testing.T) {
+			e, api, mm, _, key := fixture(t)
+			w := e.Config.Workflows[0]
+			ch := mattermost.Channel{ID: key.Channel, Type: "O"}
+			reconcile := func() {
+				t.Helper()
+				if err := e.Thread(t.Context(), w, key, ch, true); err != nil {
+					t.Fatal(err)
+				}
+			}
+			reconcile()
+			s := &api.snapshot.Sessions[0]
+			run := &s.Runs[0]
+			run.Status, run.FinalMessageID = "completed", "answer"
+			s.Messages = append(s.Messages, conversation.Message{
+				ID: "answer", RunID: run.ID, Role: "assistant", Kind: "answer", Text: answer, Position: 1,
+			})
+			reconcile()
+			reconcile()
+			if mm.calls != 0 {
+				t.Fatal("empty run posted a message in Mattermost")
+			}
+			mm.posts = append(mm.posts, mattermost.Post{
+				ID: "ssssssssssssssssssssssssss", RootID: key.Root, ChannelID: key.Channel,
+				UserID: mm.posts[0].UserID, Message: "@orpheus try again", CreateAt: 2000,
+			})
+			reconcile()
+			if len(api.submitted) != 2 || api.submitted[1].Session != s.ID || mm.calls != 0 {
+				t.Fatal("empty result was replayed or blocked session continuation")
+			}
+		})
 	}
 }

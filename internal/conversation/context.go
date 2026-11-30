@@ -129,7 +129,11 @@ func (b Builder) Trigger(p mattermost.Post, channel mattermost.Channel, existing
 	if p.UserID == b.Bot.ID {
 		return SelfTrigger(p, b.Bot)
 	}
-	if (user.IsBot || p.Props["from_webhook"] != nil) && !slices.Contains(b.Workflow.TriggerBotIDs, p.UserID) {
+	if user.IsBot || p.Props["from_webhook"] != nil {
+		if !slices.Contains(b.Workflow.TriggerBotIDs, p.UserID) {
+			return false
+		}
+	} else if addressesSomeoneElse(p.Message, b.Bot.Username) {
 		return false
 	}
 	if strings.TrimSpace(p.Message) == "" && len(p.FileIDs) == 0 {

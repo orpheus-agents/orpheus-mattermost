@@ -284,6 +284,13 @@ replies, excluding bots, webhooks and system posts. A progress post or a
 technical notice does not open this mode. Outside this case, subsequent
 channel requests require an address even when `start_on_mention=false`.
 
+A human post that starts with a plain @mention of another account or group
+does not trigger the connector. The first mention is checked even if Orpheus
+is mentioned later in the same post. Leading whitespace is ignored.
+
+An empty answer with no files produces no Mattermost post. Failure and
+attachment delivery notices still appear when applicable.
+
 Set `AUTO_CONTINUE_FROM` once to the installation's activation time in UTC
 RFC3339 and keep it stable across restarts and upgrades. Configuration validation
 requires it whenever a workflow enables implicit continuation. The cutoff applies
