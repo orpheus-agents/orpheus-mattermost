@@ -225,6 +225,12 @@ trigger_name_regex: 'orpheus-[0-9]+'
 matches the expression. Either rule or an ordinary `@username` mention is
 enough. One post is accepted once even if several rules match.
 
+For human posts, the connector checks competing usernames or group handles
+when the opening `@mention` is ambiguous. Later mentions are parsed locally.
+For example, `Please check, @orpheus- today` can trigger `orpheus` even if an
+account named `orpheus-` exists. Start the post with `@orpheus-` to avoid
+triggering the bot in this case.
+
 A name must start the first line of an opening Markdown paragraph. Use plain
 text for the name, with optional leading spaces. The name must end at the end
 of the line or before whitespace or `,`, `:`, `!`, `?` or `…`. A period or a
