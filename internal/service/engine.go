@@ -179,6 +179,9 @@ func (e *Engine) publish(ctx context.Context, p *delivery.Publisher, s conversat
 	defer func() { p.SkipAttachments = false }()
 	send := func(mid, text string, files []attachments.Artifact, allowTextEdits bool) error {
 		for _, part := range delivery.Parts(p.Key, s.ID, r.ID, mid, text, env.Render, files) {
+			if strings.TrimSpace(part.Text) == "" && (len(part.Receipt.Attachments) == 0 || p.SkipAttachments) {
+				continue
+			}
 			part.AllowTextEdits = allowTextEdits
 			if err := p.Publish(ctx, part); err != nil {
 				if !errors.Is(err, delivery.ErrUpload) {
@@ -190,7 +193,7 @@ func (e *Engine) publish(ctx context.Context, p *delivery.Publisher, s conversat
 					}
 				}
 				p.SkipAttachments = true
-				if part.Text == "" {
+				if strings.TrimSpace(part.Text) == "" {
 					continue
 				}
 				if err := p.Publish(ctx, part); err != nil {
@@ -215,13 +218,12 @@ func (e *Engine) publish(ctx context.Context, p *delivery.Publisher, s conversat
 			output.Files = nil
 		}
 	}
-	hasAnswer := false
 	for _, m := range messages {
 		if m.RunID != r.ID || m.Role != "assistant" || m.Position < 0 {
 			continue
 		}
 		if m.Kind == "progress" {
-			if env.Render.Commentary && m.Text != "" {
+			if env.Render.Commentary && strings.TrimSpace(m.Text) != "" {
 				if err = send(m.ID, m.Text, nil, true); err != nil {
 					return err
 				}
@@ -235,10 +237,9 @@ func (e *Engine) publish(ctx context.Context, p *delivery.Publisher, s conversat
 		if m.ID == r.FinalMessageID && !stopped {
 			files = output.Files
 		}
-		if m.Text == "" && len(files) == 0 {
+		if strings.TrimSpace(m.Text) == "" && len(files) == 0 {
 			continue
 		}
-		hasAnswer = true
 		if err = send(m.ID, m.Text, files, true); err != nil {
 			return err
 		}
@@ -250,13 +251,9 @@ func (e *Engine) publish(ctx context.Context, p *delivery.Publisher, s conversat
 		if err = send("attachments_only", "", output.Files, false); err != nil {
 			return err
 		}
-		hasAnswer = true
 	}
 	if text := delivery.Failure(r, env.Render); text != "" {
 		return send("run_status", text, nil, false)
-	}
-	if !hasAnswer && !stopped {
-		return send("empty_result", "Run finished without a text answer or files.", nil, false)
 	}
 	return nil
 }

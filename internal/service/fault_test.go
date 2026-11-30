@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"log/slog"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -128,7 +129,7 @@ func (s outputSource) File(_ context.Context, id string) (mattermost.FileInfo, e
 }
 
 func TestFinalMessageOwnsFilesAndFailureRemainsVisible(t *testing.T) {
-	for _, scenario := range []string{"multiple-answers", "commentary-disabled", "file-only", "failed"} {
+	for _, scenario := range []string{"multiple-answers", "commentary-disabled", "file-only", "whitespace-file", "whitespace-missing-file", "failed"} {
 		t.Run(scenario, func(t *testing.T) {
 			e, api, mm, _, key := fixture(t)
 			w := e.Config.Workflows[0]
@@ -149,6 +150,12 @@ func TestFinalMessageOwnsFilesAndFailureRemainsVisible(t *testing.T) {
 			if scenario == "file-only" {
 				finalText = ""
 			}
+			missingFile := scenario == "whitespace-missing-file"
+			if scenario == "whitespace-file" || missingFile {
+				finalText = strings.Repeat(" ", 100)
+				env.Render.MaxChars = 64
+				s.Messages[0].Metadata = testMetadata(env)
+			}
 			s.Messages = append(s.Messages,
 				conversation.Message{ID: "progress", RunID: r.ID, Role: "assistant", Kind: "progress", Text: "working", Position: 1},
 				conversation.Message{ID: "earlier", RunID: r.ID, Role: "assistant", Kind: "answer", Text: "earlier answer", Position: 2},
@@ -158,7 +165,11 @@ func TestFinalMessageOwnsFilesAndFailureRemainsVisible(t *testing.T) {
 			output := attachments.Output{Schema: 1, SourceID: key.Source, BotID: mm.bot, ChannelID: key.Channel, SessionID: s.ID, RunID: r.ID, Stage: "ready", Files: []attachments.Artifact{file}}
 			raw, _ := json.Marshal(output)
 			r.Hooks = []conversation.Hook{{Name: "after_run", Status: "completed", Completeness: "complete", Output: string(raw)}}
-			e.MM = outputSource{fakeSource: mm, file: mattermost.FileInfo{ID: file.FileID, Name: file.Name, Size: file.Size}}
+			source := outputSource{fakeSource: mm, file: mattermost.FileInfo{ID: file.FileID, Name: file.Name, Size: file.Size}}
+			if missingFile {
+				source.file = mattermost.FileInfo{}
+			}
+			e.MM = source
 			for range 2 {
 				p := &delivery.Publisher{MM: e.MM, Key: key, BotID: mm.bot}
 				if err := p.Refresh(t.Context()); err != nil {
@@ -175,11 +186,14 @@ func TestFinalMessageOwnsFilesAndFailureRemainsVisible(t *testing.T) {
 					continue
 				}
 				messages = append(messages, receipt.MessageID)
-				if (len(post.FileIDs) == 1) != (receipt.MessageID == "final") {
+				if (len(post.FileIDs) == 1) != (receipt.MessageID == "final" && !missingFile) {
 					t.Fatal("files attached to wrong message", receipt.MessageID)
 				}
 			}
 			want := []string{"progress", "earlier", "final"}
+			if missingFile {
+				want[2] = "attachments_failed"
+			}
 			if scenario == "commentary-disabled" {
 				want = want[1:]
 			}

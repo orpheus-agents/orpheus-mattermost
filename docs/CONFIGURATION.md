@@ -411,6 +411,9 @@ Scheduler metrics supplement these existing observations:
 
 The manager adds the same `source` label as on existing connector metrics.
 
+An empty answer with no files produces no Mattermost post. Failure and
+attachment delivery notices still appear when applicable.
+
 Published agent answers and progress messages may be edited in Mattermost.
 The connector preserves the edited text, including across restarts, and continues
 processing new requests in the thread. It uses the delivery receipt to recognize
