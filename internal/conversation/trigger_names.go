@@ -13,12 +13,18 @@ import (
 
 var mentionPrefix = regexp.MustCompile(`^@([A-Za-z0-9_.-][A-Za-z0-9_.:-]*)`)
 
-const mentionSuffix = ".:-_"
+const (
+	mentionSuffix    = ".:-_"
+	maxMentionHandle = 64
+)
 
 func leadingMention(body string) string {
 	opening := strings.TrimLeftFunc(body, unicode.IsSpace)
 	match := mentionPrefix.FindStringSubmatch(opening)
 	if match == nil || continuesMention(opening[len(match[0]):]) {
+		return ""
+	}
+	if len(strings.TrimRight(match[1], mentionSuffix)) > maxMentionHandle {
 		return ""
 	}
 	// A Setext heading is visible text. Indented Markdown code is not.
@@ -64,9 +70,8 @@ func competingRecipients(handle, username string) []string {
 	if mentionsBotWithSuffix(handle, username) {
 		minLength = len(username) + 1
 	}
-	const maxGroupHandle = 64
 	var candidates []string
-	for end := min(len(handle), maxGroupHandle); end >= minLength; end-- {
+	for end := min(len(handle), maxMentionHandle); end >= minLength; end-- {
 		// A shared-channel username must have a nonempty remote name.
 		if handle[end-1] != ':' {
 			candidates = append(candidates, handle[:end])

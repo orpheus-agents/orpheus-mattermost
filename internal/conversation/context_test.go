@@ -557,3 +557,38 @@ func TestTransferRestoresReferencesAndLaterAnswerWithoutPendingTriggers(t *testi
 		t.Fatal("next trigger lost or context repeated", text.String())
 	}
 }
+
+func TestTransferDefersPostWhenRecipientLookupFails(t *testing.T) {
+	b, key, source := builder(t)
+	b.Workflow.MessageBatchWindow = 0
+	channel := mattermost.Channel{ID: key.Channel, Type: "O"}
+	snapshot := Snapshot{Sessions: []Session{{}}}
+	clarification := mattermost.Post{ID: id(5), RootID: key.Root, ChannelID: key.Channel, UserID: id(3), CreateAt: 1000, Message: "@orpheus clarify"}
+	later := mattermost.Post{ID: id(6), RootID: key.Root, ChannelID: key.Channel, UserID: id(3), CreateAt: 2000, Message: "@orpheus. follow up"}
+	posts := []mattermost.Post{clarification, later}
+	now := time.Unix(10, 0)
+	saved, messages, err := b.BuildMessages(t.Context(), key, channel, posts, snapshot, false, now)
+	if err != nil || saved.Anchor != clarification.ID || len(messages) != 1 {
+		t.Fatalf("expected a saved clarification, got anchor %q, messages %v, err %v", saved.Anchor, messages, err)
+	}
+
+	source.mentionError = &mattermost.HTTPError{Status: 429}
+	got, body, err := b.RebuildTransfer(t.Context(), key, channel, posts, snapshot, saved, messages, now)
+	if err != nil || got.Anchor != saved.Anchor || got.WindowEnd != saved.WindowEnd ||
+		!slices.Equal(got.TriggerIDs, saved.TriggerIDs) || !slices.Equal(body, messages) || slices.Contains(got.ContextIDs, later.ID) {
+		t.Fatalf("expected frozen clarification without the unresolved post, got anchor %q, context %v, messages %v, err %v", got.Anchor, got.ContextIDs, body, err)
+	}
+	metadata, err := json.Marshal(got)
+	if err != nil {
+		t.Fatal(err)
+	}
+	snapshot.Sessions = append(snapshot.Sessions, Session{Messages: []Message{{Role: "user", Delivery: "delivered", Metadata: metadata}}})
+	if _, _, err := b.BuildMessages(t.Context(), key, channel, posts, snapshot, false, now); mattermost.Status(err) != 429 {
+		t.Fatalf("expected the next admission to retry recipient lookup, got %v", err)
+	}
+	source.mentionError = nil
+	following, _, err := b.BuildMessages(t.Context(), key, channel, posts, snapshot, false, now)
+	if err != nil || following.Anchor != later.ID || !slices.Equal(following.TriggerIDs, []string{later.ID}) {
+		t.Fatalf("expected the deferred post to become the next trigger, got anchor %q, triggers %v, err %v", following.Anchor, following.TriggerIDs, err)
+	}
+}

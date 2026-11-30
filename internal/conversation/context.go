@@ -290,7 +290,7 @@ func (b Builder) buildMessages(ctx context.Context, key Key, channel mattermost.
 	// admission narrows the window as soon as the first trigger is accepted.
 	var end int64 = math.MaxInt64
 	var triggers []mattermost.Post
-	pendingTriggers := map[string]bool{}
+	deferredPosts := map[string]bool{}
 	for _, p := range posts {
 		if p.CreateAt > end || p.DeleteAt != 0 || p.UserID == b.Bot.ID && !SelfTrigger(p, b.Bot) || strings.HasPrefix(p.Type, "system_") || p.CreateAt < b.Workflow.Since.UnixMilli() || known[p.ID] {
 			continue
@@ -315,7 +315,12 @@ func (b Builder) buildMessages(ctx context.Context, key Key, channel mattermost.
 				if !checked {
 					other, err = b.Source.MentionRecipientExists(ctx, possible)
 					if err != nil {
-						return Envelope{}, nil, err
+						if transferred == nil || ctx.Err() != nil {
+							return Envelope{}, nil, err
+						}
+						// Leave unresolved posts for admission after the saved clarification.
+						deferredPosts[p.ID] = true
+						continue
 					}
 					otherRecipients[handle] = other
 				}
@@ -326,7 +331,7 @@ func (b Builder) buildMessages(ctx context.Context, key Key, channel mattermost.
 			continue
 		}
 		if transferred != nil {
-			pendingTriggers[p.ID] = true
+			deferredPosts[p.ID] = true
 			continue
 		}
 		if len(triggers) == 0 {
@@ -404,7 +409,7 @@ func (b Builder) buildMessages(ctx context.Context, key Key, channel mattermost.
 			}
 			var eligible []mattermost.Post
 			for _, p := range posts {
-				if frozenPosts[p.ID] || pendingTriggers[p.ID] {
+				if frozenPosts[p.ID] || deferredPosts[p.ID] {
 					continue
 				}
 				if p.DeleteAt != 0 || p.CreateAt > cutoff || count < len(triggers) && (p.CreateAt == cutoff && p.ID >= triggers[count].ID) {
@@ -454,7 +459,7 @@ func (b Builder) buildMessages(ctx context.Context, key Key, channel mattermost.
 				totalBytes += len(value)
 			}
 			write := func(p mattermost.Post, origin string) error {
-				if seen[p.ID] || pendingTriggers[p.ID] {
+				if seen[p.ID] || deferredPosts[p.ID] {
 					return nil
 				}
 				seen[p.ID] = true

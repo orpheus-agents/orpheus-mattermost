@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -221,6 +222,9 @@ func TestLeadingMentionUsesKnownExactRecipientBeforePunctuation(t *testing.T) {
 		{name: "dotted bot retains its dot", bot: "orpheus.", body: "@orpheus. help", want: true},
 		{name: "Unicode letters extend bot token", bot: "orpheus", body: "@orpheusбот help"},
 		{name: "non-handle prefix doesn't veto later bot mention", bot: "orpheus", body: "@aliceбот cc @orpheus", want: true},
+		{name: "64-character handle vetoes a later bot mention", bot: "orpheus", body: "@" + strings.Repeat("a", 64) + " cc @orpheus"},
+		{name: "65-character token allows a later bot mention", bot: "orpheus", body: "@" + strings.Repeat("a", 65) + " cc @orpheus", want: true},
+		{name: "64-character handle with trailing punctuation still vetoes", bot: "orpheus", body: "@" + strings.Repeat("a", 64) + ". cc @orpheus"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			b, key, source := builder(t)
