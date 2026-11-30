@@ -2,9 +2,11 @@ package service
 
 import (
 	"context"
+	"net/http"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/orpheus-agents/orpheus-mattermost/internal/config"
 	"github.com/orpheus-agents/orpheus-mattermost/internal/conversation"
@@ -148,12 +150,18 @@ func TestDelayedRejectedClarificationRebuildsExpiredContext(t *testing.T) {
 			if state == "deleted" {
 				mm.posts[1].DeleteAt = 5000
 			}
+			later := mattermost.Post{ID: "tttttttttttttttttttttttttt", RootID: key.Root, ChannelID: key.Channel, UserID: reply.UserID, Message: "@orpheus. LATER_REQUEST", CreateAt: 6000}
+			mm.posts = append(mm.posts, later)
+			mm.recipientLookupErr = &mattermost.HTTPError{Status: http.StatusTooManyRequests, RetryAfter: time.Minute}
 			e = &Engine{Config: e.Config, MM: mm, API: api, Bot: e.Bot}
 			if err := e.Thread(t.Context(), w, key, ch, true); err != nil {
 				t.Fatal(err)
 			}
 			if len(api.submitted) != 3 {
 				t.Fatal("clarification was not transferred", len(api.submitted))
+			}
+			if mm.recipientLookups != 1 {
+				t.Fatalf("expected one recipient lookup during transfer, got %d", mm.recipientLookups)
 			}
 			got := api.submitted[2]
 			text := joinedInput(got.Messages)
@@ -163,16 +171,17 @@ func TestDelayedRejectedClarificationRebuildsExpiredContext(t *testing.T) {
 			if !strings.Contains(text, "ORIGINAL_REQUEST_BODY") || !strings.Contains(text, "ORIGINAL_CLARIFICATION") || strings.Contains(text, "EDITED_CLARIFICATION") || len(got.Envelope.Request.Files) != 2 {
 				t.Fatal("missing context or changed frozen input", text, got.Envelope.Request)
 			}
-			if !slices.Equal(got.Envelope.TriggerIDs, []string{reply.ID}) {
+			if !slices.Equal(got.Envelope.TriggerIDs, []string{reply.ID}) || strings.Contains(text, "LATER_REQUEST") {
 				t.Fatal("transferred other triggers", got.Envelope.TriggerIDs)
 			}
+			mm.recipientLookupErr = nil
 			for range 2 {
 				if err := e.Thread(t.Context(), w, key, ch, true); err != nil {
 					t.Fatal(err)
 				}
 			}
-			if len(api.submitted) != 3 {
-				t.Fatal("clarification transferred twice")
+			if len(api.submitted) != 4 || !slices.Equal(api.submitted[3].Envelope.TriggerIDs, []string{later.ID}) {
+				t.Fatal("later request was lost or input was duplicated", len(api.submitted))
 			}
 		})
 	}
