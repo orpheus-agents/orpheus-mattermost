@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/coder/websocket"
@@ -92,6 +93,9 @@ type Client struct {
 	BaseURL string
 	token   string
 	HTTP    *http.Client
+
+	recipientMu         sync.Mutex
+	recipientRetryUntil time.Time
 }
 
 func New(base, token string, timeout time.Duration) *Client {
@@ -160,6 +164,26 @@ func (c *Client) User(ctx context.Context, id string) (User, error) {
 	return v, err
 }
 
+// Keep the server's deadline even when clarification recovery can proceed.
+func (c *Client) recipientJSON(ctx context.Context, method, path string, input, output any) error {
+	c.recipientMu.Lock()
+	remaining := time.Until(c.recipientRetryUntil)
+	c.recipientMu.Unlock()
+	if remaining > 0 {
+		return &HTTPError{Status: http.StatusTooManyRequests, RetryAfter: remaining}
+	}
+	err := c.json(ctx, method, path, input, output)
+	if limit, ok := errors.AsType[*HTTPError](err); ok && limit.Status == http.StatusTooManyRequests && limit.RetryAfter > 0 {
+		until := time.Now().Add(limit.RetryAfter)
+		c.recipientMu.Lock()
+		if until.After(c.recipientRetryUntil) {
+			c.recipientRetryUntil = until
+		}
+		c.recipientMu.Unlock()
+	}
+	return err
+}
+
 // MentionRecipientExists looks up exact handles. The final handle must be a
 // prefix of the others so all candidates can be found by one group search.
 func (c *Client) MentionRecipientExists(ctx context.Context, handles []string) (bool, error) {
@@ -167,7 +191,7 @@ func (c *Client) MentionRecipientExists(ctx context.Context, handles []string) (
 		return false, nil
 	}
 	var users []User
-	if err := c.json(ctx, "POST", "/users/usernames", handles, &users); err != nil {
+	if err := c.recipientJSON(ctx, http.MethodPost, "/users/usernames", handles, &users); err != nil {
 		return false, err
 	}
 	if slices.ContainsFunc(users, func(user User) bool { return user.DeleteAt == 0 && slices.Contains(handles, user.Username) }) {
@@ -192,7 +216,7 @@ func (c *Client) MentionRecipientExists(ctx context.Context, handles []string) (
 	for page := 0; ; page++ {
 		query.Set("page", strconv.Itoa(page))
 		var groups []mentionGroup
-		err := c.json(ctx, http.MethodGet, "/groups?"+query.Encode(), nil, &groups)
+		err := c.recipientJSON(ctx, http.MethodGet, "/groups?"+query.Encode(), nil, &groups)
 		switch Status(err) {
 		case http.StatusNotImplemented, http.StatusForbidden:
 			// An unlicensed server returns 501. A forbidden list is unavailable

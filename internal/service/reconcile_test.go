@@ -60,17 +60,18 @@ func (f *fakeAPI) Submit(_ context.Context, w config.Workflow, env conversation.
 
 type fakeSource struct {
 	MM
-	posts              []mattermost.Post
-	bot                string
-	email              string
-	calls              int
-	recipientLookupErr error
-	recipientLookups   int
+	posts           []mattermost.Post
+	bot             string
+	email           string
+	calls           int
+	recipientClient *mattermost.Client
 }
 
-func (f *fakeSource) MentionRecipientExists(context.Context, []string) (bool, error) {
-	f.recipientLookups++
-	return false, f.recipientLookupErr
+func (f *fakeSource) MentionRecipientExists(ctx context.Context, handles []string) (bool, error) {
+	if f.recipientClient != nil {
+		return f.recipientClient.MentionRecipientExists(ctx, handles)
+	}
+	return false, nil
 }
 
 func (f *fakeSource) Thread(context.Context, string) ([]mattermost.Post, error) { return f.posts, nil }

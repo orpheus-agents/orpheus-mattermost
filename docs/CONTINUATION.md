@@ -16,7 +16,10 @@ over new requests in the thread. When the clarification moves to a new session,
 the connector preserves the saved input and rebuilds surrounding context and
 attachments. If Mattermost rate-limits recipient lookups during the rebuild,
 the connector defers posts with unresolved recipients to the next admission
-pass. Input from failed or cancelled runs stays with the original run.
+pass. The saved clarification can be submitted during the rate limit. Later
+recipient lookups wait until the server's `Retry-After` deadline, even if a
+successful transfer or a new event wakes the thread sooner. Input from failed
+or cancelled runs stays with the original run.
 
 Deploy Mattermost connector v0.6.3 or newer before starting a core worker with
 paused sandbox retention (Orpheus v0.7.0 or newer).
