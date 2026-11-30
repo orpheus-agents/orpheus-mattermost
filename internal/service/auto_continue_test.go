@@ -83,8 +83,9 @@ func TestAutoContinueThroughWebSocketAndReplay(t *testing.T) {
 
 type threadAuthorSource struct {
 	*fakeSource
-	externalBot   string
-	externalError error
+	externalBot      string
+	externalError    error
+	mentionRecipient string
 }
 
 func (s *threadAuthorSource) User(ctx context.Context, id string) (mattermost.User, error) {
@@ -98,13 +99,20 @@ func (s *threadAuthorSource) User(ctx context.Context, id string) (mattermost.Us
 	return s.fakeSource.User(ctx, id)
 }
 
+func (s *threadAuthorSource) MentionRecipientExists(_ context.Context, handles []string) (bool, error) {
+	return slices.Contains(handles, s.mentionRecipient), nil
+}
+
 func TestAutoContinueAdmission(t *testing.T) {
 	for _, tc := range []struct {
 		name, channel, responseKind                          string
+		reply, mentionRecipient                              string
 		disabled, secondAtRoot, externalRoot, fileOnly, want bool
 	}{
 		{name: "progress only", responseKind: "progress"},
 		{name: "public", want: true},
+		{name: "addressed to a shared-channel user", reply: "@orpheus:remote continue", mentionRecipient: "orpheus:remote"},
+		{name: "unclaimed remote handle", reply: "@orpheus:remote continue", want: true},
 		{name: "file only", fileOnly: true, want: true},
 		{name: "second human predates answer", secondAtRoot: true},
 		{name: "external bot root", externalRoot: true, want: true},
@@ -128,7 +136,7 @@ func TestAutoContinueAdmission(t *testing.T) {
 				}
 			}
 			const bot = "bbbbbbbbbbbbbbbbbbbbbbbbbb"
-			e.MM = &threadAuthorSource{fakeSource: mm, externalBot: bot}
+			e.MM = &threadAuthorSource{fakeSource: mm, externalBot: bot, mentionRecipient: tc.mentionRecipient}
 			if tc.externalRoot {
 				mm.posts[0].UserID = bot
 				w.TriggerBotIDs = []string{bot}
@@ -149,6 +157,9 @@ func TestAutoContinueAdmission(t *testing.T) {
 			e.Config.AutoContinueFrom = time.UnixMilli(answer.CreateAt)
 			reply := mattermost.Post{ID: "ssssssssssssssssssssssssss", RootID: key.Root, ChannelID: key.Channel,
 				UserID: "hhhhhhhhhhhhhhhhhhhhhhhhhh", Message: "continue", CreateAt: answer.CreateAt + 1}
+			if tc.reply != "" {
+				reply.Message = tc.reply
+			}
 			if tc.secondAtRoot {
 				reply.UserID = "dddddddddddddddddddddddddd"
 			}

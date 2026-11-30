@@ -173,6 +173,11 @@ func (c *Client) MentionRecipientExists(ctx context.Context, handles []string) (
 	if slices.ContainsFunc(users, func(user User) bool { return user.DeleteAt == 0 && slices.Contains(handles, user.Username) }) {
 		return true, nil
 	}
+	prefix := handles[len(handles)-1]
+	if strings.ContainsRune(prefix, ':') {
+		// Only shared-channel usernames can contain colons.
+		return false, nil
+	}
 	type mentionGroup struct {
 		Name           string `json:"name"`
 		AllowReference bool   `json:"allow_reference"`
@@ -180,7 +185,7 @@ func (c *Client) MentionRecipientExists(ctx context.Context, handles []string) (
 	}
 	const perPage = 100
 	query := url.Values{
-		"q":                      {handles[len(handles)-1]},
+		"q":                      {prefix},
 		"filter_allow_reference": {"true"},
 		"per_page":               {strconv.Itoa(perPage)},
 	}

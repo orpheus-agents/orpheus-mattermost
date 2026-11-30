@@ -257,10 +257,13 @@ func TestWebSocketAuthenticationAndHint(t *testing.T) {
 func TestMentionRecipientExists(t *testing.T) {
 	for _, tc := range []struct {
 		name, users, groups string
+		handle              string
 		groupStatus         int
 		want                bool
 	}{
 		{name: "exact account", users: `[{"username":"orpheus."}]`, want: true},
+		{name: "remote account", handle: "orpheus:remote", users: `[{"username":"orpheus:remote"}]`, want: true},
+		{name: "unclaimed remote handle", handle: "orpheus:remote", users: "[]"},
 		{name: "mentionable group", users: "[]", groups: `[{"name":"orpheus.","allow_reference":true}]`, groupStatus: 200, want: true},
 		{name: "unmentionable group", users: "[]", groups: `[{"name":"orpheus.","allow_reference":false}]`, groupStatus: 200},
 		{name: "partial group match", users: "[]", groups: `[{"name":"orpheus.other","allow_reference":true}]`, groupStatus: 200},
@@ -271,17 +274,21 @@ func TestMentionRecipientExists(t *testing.T) {
 		{name: "retry rate limit", users: "[]", groupStatus: 429},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			handle := tc.handle
+			if handle == "" {
+				handle = "orpheus."
+			}
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				switch r.URL.Path {
 				case "/api/v4/users/usernames":
 					var handles []string
-					if err := json.NewDecoder(r.Body).Decode(&handles); r.Method != http.MethodPost || err != nil || !slices.Equal(handles, []string{"orpheus."}) {
+					if err := json.NewDecoder(r.Body).Decode(&handles); r.Method != http.MethodPost || err != nil || !slices.Equal(handles, []string{handle}) {
 						t.Errorf("unexpected user lookup request: %s %s %v", r.Method, r.URL.Path, handles)
 					}
 					_, _ = fmt.Fprint(w, tc.users)
 				case "/api/v4/groups":
 					query := r.URL.Query()
-					if r.Method != http.MethodGet || query.Get("q") != "orpheus." || query.Get("filter_allow_reference") != "true" || query.Get("page") != "0" {
+					if r.Method != http.MethodGet || query.Get("q") != handle || query.Get("filter_allow_reference") != "true" || query.Get("page") != "0" {
 						t.Errorf("unexpected group lookup request: %s %s", r.Method, r.URL)
 					}
 					if tc.groupStatus == 0 {
@@ -297,7 +304,7 @@ func TestMentionRecipientExists(t *testing.T) {
 				}
 			}))
 			defer server.Close()
-			got, err := New(server.URL, "token", time.Second).MentionRecipientExists(t.Context(), []string{"orpheus."})
+			got, err := New(server.URL, "token", time.Second).MentionRecipientExists(t.Context(), []string{handle})
 			wantErr := tc.groupStatus == 404 || tc.groupStatus == 429
 			if got != tc.want || (err != nil) != wantErr || err != nil && Status(err) != tc.groupStatus {
 				t.Fatalf("recipient exists = %t, want %t, err = %v", got, tc.want, err)

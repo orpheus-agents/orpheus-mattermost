@@ -12,7 +12,7 @@ import (
 func AutoContinueCandidate(p mattermost.Post, channel mattermost.Channel, w config.Workflow, bot mattermost.User, from time.Time) bool {
 	return channel.Type == "O" && w.AutoContinueSingleHumanThreads != nil && *w.AutoContinueSingleHumanThreads &&
 		p.RootID != "" && !from.IsZero() && p.CreateAt >= from.UnixMilli() && humanAuthoredPost(p, bot.ID) &&
-		!addressesSomeoneElse(p.Message, bot.Username) &&
+		!definitelyOtherRecipient(leadingMention(p.Message), bot.Username) &&
 		(strings.TrimSpace(p.Message) != "" || len(p.FileIDs) > 0)
 }
 

@@ -11,7 +11,9 @@ import (
 	"github.com/yuin/goldmark/text"
 )
 
-var mentionPrefix = regexp.MustCompile(`^@([A-Za-z0-9_.-]+)`)
+var mentionPrefix = regexp.MustCompile(`^@([A-Za-z0-9_.-][A-Za-z0-9_.:-]*)`)
+
+const mentionSuffix = ".:-_"
 
 func leadingMention(body string) string {
 	opening := strings.TrimLeftFunc(body, unicode.IsSpace)
@@ -31,39 +33,44 @@ func leadingMention(body string) string {
 
 func continuesMention(tail string) bool {
 	next, _ := utf8.DecodeRuneInString(tail)
-	return unicode.IsLetter(next) || unicode.IsNumber(next) || next == '_' || next == '-' || next == '@'
+	return unicode.IsLetter(next) || unicode.IsNumber(next) || next == '_' || next == '-' || next == ':' || next == '@'
 }
 
 func mentionsBotWithSuffix(handle, username string) bool {
 	suffix, ok := strings.CutPrefix(handle, strings.ToLower(username))
-	return username != "" && ok && strings.Trim(suffix, ".-_") == ""
+	return username != "" && ok && strings.Trim(suffix, mentionSuffix) == ""
 }
 
-func addressesSomeoneElse(body, username string) bool {
-	handle := leadingMention(body)
-	return handle != "" && !mentionsBotWithSuffix(handle, username)
+func definitelyOtherRecipient(handle, username string) bool {
+	// Shared channels can contain username:remote accounts. Check the complete
+	// handle against Mattermost before treating one of these tokens as an address.
+	return handle != "" && !mentionsBotWithSuffix(handle, username) &&
+		!strings.Contains(strings.TrimRight(handle, mentionSuffix), ":")
 }
 
 func broadcastMention(handle string) bool {
-	switch strings.TrimRight(handle, ".-_") {
+	switch strings.TrimRight(handle, mentionSuffix) {
 	case "channel", "here", "all":
 		return true
 	}
 	return false
 }
 
-// competingRecipients returns the handles that take precedence over treating
-// the leading token as a bot mention with punctuation or a configured alias.
+// competingRecipients returns the handles to look up before accepting a
+// leading token with punctuation, an alias, or a shared-channel username.
 // The names are ordered by decreasing length and share the shortest prefix.
 func competingRecipients(handle, username string) []string {
-	minLength := max(1, len(strings.TrimRight(handle, ".-_")))
+	minLength := max(1, len(strings.TrimRight(handle, mentionSuffix)))
 	if mentionsBotWithSuffix(handle, username) {
 		minLength = len(username) + 1
 	}
 	const maxGroupHandle = 64
 	var candidates []string
 	for end := min(len(handle), maxGroupHandle); end >= minLength; end-- {
-		candidates = append(candidates, handle[:end])
+		// A shared-channel username must have a nonempty remote name.
+		if handle[end-1] != ':' {
+			candidates = append(candidates, handle[:end])
+		}
 	}
 	return candidates
 }

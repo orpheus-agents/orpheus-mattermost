@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -210,6 +211,12 @@ func TestLeadingMentionUsesKnownExactRecipientBeforePunctuation(t *testing.T) {
 		want       bool
 	}{
 		{name: "punctuation", bot: "orpheus", body: "@orpheus. help", want: true},
+		{name: "trailing colon", bot: "orpheus", body: "@orpheus: help", want: true},
+		{name: "remote handle does not address local bot", bot: "orpheus", body: "@orpheus:remote help", recipients: []string{"orpheus:remote"}},
+		{name: "remote recipient wins over a later bot mention", bot: "orpheus", body: "@orpheus:remote, cc @orpheus", recipients: []string{"orpheus:remote"}},
+		{name: "remote recipient with punctuation", bot: "orpheus", body: "@alice:remote:, cc @orpheus", recipients: []string{"alice:remote"}},
+		{name: "unclaimed colon token permits a later bot mention", bot: "orpheus", body: "@alice:notes cc @orpheus", recipients: []string{"alice"}, want: true},
+		{name: "punctuation after a different recipient still blocks", bot: "orpheus", body: "@alice: cc @orpheus"},
 		{name: "exact dotted recipient", bot: "orpheus", body: "@orpheus. help", recipients: []string{"orpheus."}},
 		{name: "dotted bot retains its dot", bot: "orpheus.", body: "@orpheus. help", want: true},
 		{name: "Unicode letters extend bot token", bot: "orpheus", body: "@orpheusбот help"},
@@ -225,6 +232,21 @@ func TestLeadingMentionUsesKnownExactRecipientBeforePunctuation(t *testing.T) {
 				t.Fatalf("anchor = %q, want admission %t, err = %v", env.Anchor, tc.want, err)
 			}
 		})
+	}
+}
+
+func TestCompetingRecipientsForColonPunctuation(t *testing.T) {
+	for _, tc := range []struct {
+		handle string
+		want   []string
+	}{
+		{handle: "orpheus:"},
+		{handle: "orpheus.:", want: []string{"orpheus."}},
+		{handle: "orpheus:remote:", want: []string{"orpheus:remote"}},
+	} {
+		if got := competingRecipients(tc.handle, "orpheus"); !slices.Equal(got, tc.want) {
+			t.Errorf("competingRecipients(%q) = %v, want %v", tc.handle, got, tc.want)
+		}
 	}
 }
 

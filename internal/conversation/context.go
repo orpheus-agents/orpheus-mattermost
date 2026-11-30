@@ -61,7 +61,7 @@ func Mention(body string, names []string) bool {
 					}
 					valid = valid && slashes%2 == 0
 				}
-				valid = valid && !continuesMention(strings.TrimLeft(s[end:], "."))
+				valid = valid && !continuesMention(strings.TrimLeft(s[end:], ".:"))
 				if valid {
 					found = true
 					return ast.WalkStop, nil
@@ -135,7 +135,7 @@ func (b Builder) Trigger(p mattermost.Post, channel mattermost.Channel, existing
 		}
 	} else {
 		handle := leadingMention(p.Message)
-		if handle != "" && !mentionsBotWithSuffix(handle, b.Bot.Username) {
+		if definitelyOtherRecipient(handle, b.Bot.Username) {
 			return !broadcastMention(handle) && matchesConfiguredAddress(p.Message, b.Workflow)
 		}
 	}
