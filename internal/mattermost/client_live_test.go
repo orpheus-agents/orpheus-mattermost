@@ -35,7 +35,7 @@ func TestLiveMentionGroupLookup(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Run("missing recipient", func(t *testing.T) {
-		found, err := c.MentionRecipientExists(t.Context(), channel, []string{uuid.NewString()})
+		found, err := c.MentionRecipientExists(t.Context(), channel, me, []string{uuid.NewString()})
 		if err != nil || found {
 			t.Fatalf("expected no recipient, found %t, err = %v", found, err)
 		}
@@ -53,7 +53,7 @@ func TestLiveMentionGroupLookup(t *testing.T) {
 		if slices.ContainsFunc(users, func(user User) bool { return user.Username == group && user.DeleteAt == 0 }) {
 			t.Fatal("group fixture also names an active user")
 		}
-		found, err := c.MentionRecipientExists(ctx, channel, []string{group})
+		found, err := c.MentionRecipientExists(ctx, channel, me, []string{group})
 		if err != nil || !found {
 			t.Fatalf("expected a visible mentionable group, found %t, err = %v", found, err)
 		}

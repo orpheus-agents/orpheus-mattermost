@@ -82,7 +82,7 @@ type ContextSource interface {
 	Post(context.Context, string) (mattermost.Post, error)
 	Thread(context.Context, string) ([]mattermost.Post, error)
 	User(context.Context, string) (mattermost.User, error)
-	MentionRecipientExists(context.Context, mattermost.Channel, []string) (bool, error)
+	MentionRecipientExists(context.Context, mattermost.Channel, mattermost.User, []string) (bool, error)
 	Channel(context.Context, string) (mattermost.Channel, error)
 	Files(context.Context, string) ([]mattermost.FileInfo, error)
 }
@@ -285,7 +285,7 @@ func (b Builder) buildMessages(ctx context.Context, key Key, channel mattermost.
 			return singleHumanAuthor(b.ThreadPosts, b.Bot.ID, userFor)
 		})
 	}
-	otherRecipients := map[string]bool{}
+	otherRecipients := map[[2]string]bool{}
 	recipientRateLimited := false
 	batchWindow := b.Workflow.MessageBatchWindow.Value()
 	// Transfers rebuild context from the entire fetched thread. Normal
@@ -313,13 +313,14 @@ func (b Builder) buildMessages(ctx context.Context, key Key, channel mattermost.
 		if trigger && !u.IsBot && humanAuthoredPost(p, b.Bot.ID) {
 			handle := leadingMention(p.Message)
 			if possible := competingRecipients(handle, b.Bot.Username); len(possible) > 0 {
-				other, checked := otherRecipients[handle]
+				recipientKey := [2]string{handle, p.UserID}
+				other, checked := otherRecipients[recipientKey]
 				if !checked {
 					if recipientRateLimited {
 						deferredPosts[p.ID] = true
 						continue
 					}
-					other, err = b.Source.MentionRecipientExists(ctx, channel, possible)
+					other, err = b.Source.MentionRecipientExists(ctx, channel, u, possible)
 					if err != nil {
 						if transferred == nil || ctx.Err() != nil {
 							return Envelope{}, nil, err
@@ -329,7 +330,7 @@ func (b Builder) buildMessages(ctx context.Context, key Key, channel mattermost.
 						deferredPosts[p.ID] = true
 						continue
 					}
-					otherRecipients[handle] = other
+					otherRecipients[recipientKey] = other
 				}
 				trigger = !other
 			}

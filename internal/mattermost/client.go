@@ -51,6 +51,7 @@ type Channel struct {
 type User struct {
 	ID       string `json:"id"`
 	Username string `json:"username"`
+	Roles    string `json:"roles"`
 	Email    string `json:"email"`
 	Nickname string `json:"nickname"`
 	IsBot    bool   `json:"is_bot"`
@@ -187,7 +188,7 @@ func (c *Client) recipientJSON(ctx context.Context, method, path string, input, 
 
 // MentionRecipientExists looks up exact handles. The final handle must be a
 // prefix of the others so all candidates can be found by one group search.
-func (c *Client) MentionRecipientExists(ctx context.Context, channel Channel, handles []string) (bool, error) {
+func (c *Client) MentionRecipientExists(ctx context.Context, channel Channel, author User, handles []string) (bool, error) {
 	if len(handles) == 0 {
 		return false, nil
 	}
@@ -195,9 +196,100 @@ func (c *Client) MentionRecipientExists(ctx context.Context, channel Channel, ha
 	if err := c.recipientJSON(ctx, http.MethodPost, "/users/usernames", handles, &users); err != nil {
 		return false, err
 	}
-	if slices.ContainsFunc(users, func(user User) bool { return user.DeleteAt == 0 && slices.Contains(handles, user.Username) }) {
-		return true, nil
+	var ids []string
+	for _, user := range users {
+		if user.ID != "" && user.DeleteAt == 0 && slices.Contains(handles, user.Username) {
+			ids = append(ids, user.ID)
+		}
 	}
+	found, err := c.mentionChannelMemberExists(ctx, channel.ID, ids)
+	if found || err != nil {
+		return found, err
+	}
+	found, err = c.mentionGroupExists(ctx, channel, handles)
+	if err != nil || !found {
+		return false, err
+	}
+	return c.authorCanMentionGroups(ctx, channel, author)
+}
+
+func (c *Client) mentionChannelMemberExists(ctx context.Context, channelID string, ids []string) (bool, error) {
+	if len(ids) == 0 {
+		return false, nil
+	}
+	var members []struct {
+		UserID string `json:"user_id"`
+	}
+	path := "/channels/" + url.PathEscape(channelID) + "/members/ids"
+	err := c.recipientJSON(ctx, http.MethodPost, path, ids, &members)
+	if Status(err) == http.StatusForbidden {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	for _, member := range members {
+		if slices.Contains(ids, member.UserID) {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func (c *Client) authorCanMentionGroups(ctx context.Context, channel Channel, author User) (bool, error) {
+	path := "/channels/" + url.PathEscape(channel.ID) + "/members/" + url.PathEscape(author.ID)
+	roles, err := c.mentionMembershipRoles(ctx, path)
+	if err != nil {
+		return false, err
+	}
+	if channel.TeamID != "" {
+		path = "/teams/" + url.PathEscape(channel.TeamID) + "/members/" + url.PathEscape(author.ID)
+		teamRoles, err := c.mentionMembershipRoles(ctx, path)
+		if err != nil {
+			return false, err
+		}
+		roles = append(roles, teamRoles...)
+	}
+	roles = append(roles, strings.Fields(author.Roles)...)
+	slices.Sort(roles)
+	for batch := range slices.Chunk(slices.Compact(roles), 100) {
+		var definitions []struct {
+			DeleteAt    int64    `json:"delete_at"`
+			Permissions []string `json:"permissions"`
+		}
+		err := c.recipientJSON(ctx, http.MethodPost, "/roles/names", batch, &definitions)
+		if Status(err) == http.StatusForbidden {
+			return false, nil
+		}
+		if err != nil {
+			return false, err
+		}
+		for _, role := range definitions {
+			if role.DeleteAt == 0 && slices.Contains(role.Permissions, "use_group_mentions") {
+				return true, nil
+			}
+		}
+	}
+	return false, nil
+}
+
+func (c *Client) mentionMembershipRoles(ctx context.Context, path string) ([]string, error) {
+	var member struct {
+		Roles    string `json:"roles"`
+		DeleteAt int64  `json:"delete_at"`
+	}
+	err := c.recipientJSON(ctx, http.MethodGet, path, nil, &member)
+	switch Status(err) {
+	case http.StatusNotFound, http.StatusForbidden:
+		return nil, nil
+	}
+	if err != nil || member.DeleteAt != 0 {
+		return nil, err
+	}
+	return strings.Fields(member.Roles), nil
+}
+
+func (c *Client) mentionGroupExists(ctx context.Context, channel Channel, handles []string) (bool, error) {
 	prefix := handles[len(handles)-1]
 	if strings.ContainsRune(prefix, ':') {
 		// Only shared-channel usernames can contain colons.

@@ -261,8 +261,8 @@ func TestMentionRecipientExists(t *testing.T) {
 		groupStatus         int
 		want                bool
 	}{
-		{name: "exact account", users: `[{"username":"orpheus."}]`, want: true},
-		{name: "remote account", handle: "orpheus:remote", users: `[{"username":"orpheus:remote"}]`, want: true},
+		{name: "exact account", users: `[{"id":"recipient","username":"orpheus."}]`, want: true},
+		{name: "remote account", handle: "orpheus:remote", users: `[{"id":"recipient","username":"orpheus:remote"}]`, want: true},
 		{name: "unclaimed remote handle", handle: "orpheus:remote", users: "[]"},
 		{name: "mentionable group", users: "[]", groups: `[{"name":"orpheus.","allow_reference":true}]`, groupStatus: 200, want: true},
 		{name: "unmentionable group", users: "[]", groups: `[{"name":"orpheus.","allow_reference":false}]`, groupStatus: 200},
@@ -286,6 +286,12 @@ func TestMentionRecipientExists(t *testing.T) {
 						t.Errorf("unexpected user lookup request: %s %s %v", r.Method, r.URL.Path, handles)
 					}
 					_, _ = fmt.Fprint(w, tc.users)
+				case "/api/v4/channels/channel/members/ids":
+					_, _ = fmt.Fprint(w, `[{"user_id":"recipient"}]`)
+				case "/api/v4/channels/channel/members/author":
+					_, _ = fmt.Fprint(w, `{"roles":"channel_user"}`)
+				case "/api/v4/roles/names":
+					_, _ = fmt.Fprint(w, `[{"permissions":["use_group_mentions"]}]`)
 				case "/api/v4/groups":
 					query := r.URL.Query()
 					if r.Method != http.MethodGet || query.Get("q") != handle || query.Get("filter_allow_reference") != "true" || query.Get("page") != "0" {
@@ -304,7 +310,7 @@ func TestMentionRecipientExists(t *testing.T) {
 				}
 			}))
 			defer server.Close()
-			got, err := New(server.URL, "token", time.Second).MentionRecipientExists(t.Context(), Channel{}, []string{handle})
+			got, err := New(server.URL, "token", time.Second).MentionRecipientExists(t.Context(), Channel{ID: "channel"}, User{ID: "author"}, []string{handle})
 			wantErr := tc.groupStatus == 404 || tc.groupStatus == 429
 			if got != tc.want || (err != nil) != wantErr || err != nil && Status(err) != tc.groupStatus {
 				t.Fatalf("recipient exists = %t, want %t, err = %v", got, tc.want, err)
@@ -319,6 +325,10 @@ func TestMentionRecipientExistsSearchesAllGroupPages(t *testing.T) {
 		switch r.URL.Path {
 		case "/api/v4/users/usernames":
 			_, _ = fmt.Fprint(w, "[]")
+		case "/api/v4/channels/channel/members/author":
+			_, _ = fmt.Fprint(w, `{"roles":"channel_user"}`)
+		case "/api/v4/roles/names":
+			_, _ = fmt.Fprint(w, `[{"permissions":["use_group_mentions"]}]`)
 		case "/api/v4/groups":
 			q := r.URL.Query()
 			if r.Method != http.MethodGet || q.Get("q") != "orpheus." || q.Get("per_page") != "100" {
@@ -338,7 +348,7 @@ func TestMentionRecipientExistsSearchesAllGroupPages(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	got, err := New(server.URL, "token", time.Second).MentionRecipientExists(t.Context(), Channel{}, []string{"orpheus._", "orpheus."})
+	got, err := New(server.URL, "token", time.Second).MentionRecipientExists(t.Context(), Channel{ID: "channel"}, User{ID: "author"}, []string{"orpheus._", "orpheus."})
 	if !got || err != nil {
 		t.Fatalf("recipient exists = %t, err = %v", got, err)
 	}
@@ -376,6 +386,12 @@ func TestMentionRecipientRespectsGroupScope(t *testing.T) {
 					_, _ = fmt.Fprint(w, "[]")
 				case "/api/v4/groups":
 					_, _ = fmt.Fprintf(w, "[%s]", tc.global)
+				case "/api/v4/channels/" + channelID + "/members/author":
+					_, _ = fmt.Fprint(w, `{"roles":"channel_user"}`)
+				case teamPath + "/members/author":
+					_, _ = fmt.Fprint(w, `{"roles":"team_user"}`)
+				case "/api/v4/roles/names":
+					_, _ = fmt.Fprint(w, `[{"permissions":["use_group_mentions"]}]`)
 				case teamPath:
 					_, _ = fmt.Fprintf(w, `{"group_constrained":%t}`, tc.teamRestricted)
 				case channelGroups, teamGroups:
@@ -389,12 +405,15 @@ func TestMentionRecipientRespectsGroupScope(t *testing.T) {
 				}
 			}))
 			channel := Channel{ID: channelID, TeamID: teamID, GroupConstrained: tc.channelRestricted}
-			got, err := New(server.URL, "test", time.Second).MentionRecipientExists(t.Context(), channel, []string{"orpheus."})
+			got, err := New(server.URL, "test", time.Second).MentionRecipientExists(t.Context(), channel, User{ID: "author"}, []string{"orpheus."})
 			server.Close()
 			if got != tc.want || err != nil {
 				t.Fatalf("recipient exists = %t, want %t, err = %v", got, tc.want, err)
 			}
 			wantPaths := append([]string{"/api/v4/users/usernames", "/api/v4/groups"}, tc.extraPaths...)
+			if tc.want {
+				wantPaths = append(wantPaths, "/api/v4/channels/"+channelID+"/members/author", teamPath+"/members/author", "/api/v4/roles/names")
+			}
 			if !slices.Equal(paths, wantPaths) {
 				t.Fatalf("requested %v, want %v", paths, wantPaths)
 			}

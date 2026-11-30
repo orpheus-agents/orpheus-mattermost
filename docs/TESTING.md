@@ -18,6 +18,10 @@ results with Mattermost's mention resolution in the post's channel and team.
 For groups, include an LDAP group visible in the server-wide list that is
 outside the group-constrained channel. Check the corresponding case for a
 group-constrained team as well.
+Keep the connector bot and channel fixed while varying the post author's
+`use_group_mentions` permission. Also check a competing username with and
+without channel membership. Verify which posts start a run through thread
+admission.
 
 `TestLiveMentionGroupLookup` uses the recipient lookup used for post admission.
 Set `MM_TEST_URL`, `MM_TEST_BOT_ID`, `MM_TEST_CHANNEL_ID`, and

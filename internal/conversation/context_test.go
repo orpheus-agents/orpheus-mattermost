@@ -80,7 +80,7 @@ type contextSource struct {
 	channelErrors     map[string]error
 }
 
-func (s *contextSource) MentionRecipientExists(_ context.Context, _ mattermost.Channel, handles []string) (bool, error) {
+func (s *contextSource) MentionRecipientExists(_ context.Context, _ mattermost.Channel, _ mattermost.User, handles []string) (bool, error) {
 	s.mentionCalls++
 	if s.mentionError != nil {
 		return false, s.mentionError
