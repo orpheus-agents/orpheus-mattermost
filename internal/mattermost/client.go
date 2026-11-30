@@ -160,9 +160,12 @@ func (c *Client) User(ctx context.Context, id string) (User, error) {
 	return v, err
 }
 
-// MentionRecipientExists looks up exact handles so a real account or group
-// takes precedence over stripping trailing punctuation from a mention.
+// MentionRecipientExists looks up exact handles. The final handle must be a
+// prefix of the others so all candidates can be found by one group search.
 func (c *Client) MentionRecipientExists(ctx context.Context, handles []string) (bool, error) {
+	if len(handles) == 0 {
+		return false, nil
+	}
 	var users []User
 	if err := c.json(ctx, "POST", "/users/usernames", handles, &users); err != nil {
 		return false, err
@@ -175,19 +178,34 @@ func (c *Client) MentionRecipientExists(ctx context.Context, handles []string) (
 		AllowReference bool   `json:"allow_reference"`
 		DeleteAt       int64  `json:"delete_at"`
 	}
-	var groups []mentionGroup
-	err := c.json(ctx, "POST", "/groups/names", handles, &groups)
-	switch Status(err) {
-	case http.StatusNotFound, http.StatusNotImplemented, http.StatusForbidden:
-		// Older servers and installations without readable custom groups.
-		return false, nil
+	const perPage = 100
+	query := url.Values{
+		"q":                      {handles[len(handles)-1]},
+		"filter_allow_reference": {"true"},
+		"per_page":               {strconv.Itoa(perPage)},
 	}
-	if err != nil {
-		return false, err
+	for page := 0; ; page++ {
+		query.Set("page", strconv.Itoa(page))
+		var groups []mentionGroup
+		err := c.json(ctx, http.MethodGet, "/groups?"+query.Encode(), nil, &groups)
+		switch Status(err) {
+		case http.StatusNotImplemented, http.StatusForbidden:
+			// An unlicensed server returns 501. A forbidden list is unavailable
+			// to the bot, so there are no visible groups to consider.
+			return false, nil
+		}
+		if err != nil {
+			return false, err
+		}
+		if slices.ContainsFunc(groups, func(group mentionGroup) bool {
+			return group.AllowReference && group.DeleteAt == 0 && slices.Contains(handles, group.Name)
+		}) {
+			return true, nil
+		}
+		if len(groups) < perPage {
+			return false, nil
+		}
 	}
-	return slices.ContainsFunc(groups, func(group mentionGroup) bool {
-		return group.AllowReference && group.DeleteAt == 0 && slices.Contains(handles, group.Name)
-	}), nil
 }
 
 // The all-teams membership endpoint is intentionally unpaginated in API v4.

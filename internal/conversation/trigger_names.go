@@ -4,6 +4,7 @@ import (
 	"regexp"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/orpheus-agents/orpheus-mattermost/internal/config"
 	"github.com/yuin/goldmark/ast"
@@ -13,8 +14,9 @@ import (
 var mentionPrefix = regexp.MustCompile(`^@([A-Za-z0-9_.-]+)`)
 
 func leadingMention(body string) string {
-	match := mentionPrefix.FindStringSubmatch(strings.TrimLeftFunc(body, unicode.IsSpace))
-	if match == nil {
+	opening := strings.TrimLeftFunc(body, unicode.IsSpace)
+	match := mentionPrefix.FindStringSubmatch(opening)
+	if match == nil || continuesMention(opening[len(match[0]):]) {
 		return ""
 	}
 	// A Setext heading is visible text. Indented Markdown code is not.
@@ -27,6 +29,11 @@ func leadingMention(body string) string {
 	}
 }
 
+func continuesMention(tail string) bool {
+	next, _ := utf8.DecodeRuneInString(tail)
+	return unicode.IsLetter(next) || unicode.IsNumber(next) || next == '_' || next == '-' || next == '@'
+}
+
 func mentionsBotWithSuffix(handle, username string) bool {
 	suffix, ok := strings.CutPrefix(handle, strings.ToLower(username))
 	return username != "" && ok && strings.Trim(suffix, ".-_") == ""
@@ -37,15 +44,25 @@ func addressesSomeoneElse(body, username string) bool {
 	return handle != "" && !mentionsBotWithSuffix(handle, username)
 }
 
-// possibleLongerRecipients returns the known-handle alternatives before
-// interpreting trailing handle characters as punctuation on the bot's name.
-func possibleLongerRecipients(handle, username string) []string {
-	if !mentionsBotWithSuffix(handle, username) {
-		return nil
+func broadcastMention(handle string) bool {
+	switch strings.TrimRight(handle, ".-_") {
+	case "channel", "here", "all":
+		return true
+	}
+	return false
+}
+
+// competingRecipients returns the handles that take precedence over treating
+// the leading token as a bot mention with punctuation or a configured alias.
+// The names are ordered by decreasing length and share the shortest prefix.
+func competingRecipients(handle, username string) []string {
+	minLength := max(1, len(strings.TrimRight(handle, ".-_")))
+	if mentionsBotWithSuffix(handle, username) {
+		minLength = len(username) + 1
 	}
 	const maxGroupHandle = 64
 	var candidates []string
-	for end := min(len(handle), maxGroupHandle); end > len(username); end-- {
+	for end := min(len(handle), maxGroupHandle); end >= minLength; end-- {
 		candidates = append(candidates, handle[:end])
 	}
 	return candidates
@@ -58,6 +75,10 @@ func AddressesBot(body string, workflow config.Workflow, username string) bool {
 		(Mention(body, []string{username}) || mentionsBotWithSuffix(leadingMention(body), username)) {
 		return true
 	}
+	return matchesConfiguredAddress(body, workflow)
+}
+
+func matchesConfiguredAddress(body string, workflow config.Workflow) bool {
 	if !workflow.HasTriggerNames() {
 		return false
 	}

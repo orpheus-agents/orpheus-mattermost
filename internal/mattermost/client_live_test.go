@@ -9,9 +9,52 @@ import (
 	"image/color"
 	"image/png"
 	"os"
+	"slices"
 	"testing"
 	"time"
+
+	"github.com/google/uuid"
 )
+
+func TestLiveMentionGroupLookup(t *testing.T) {
+	base := os.Getenv("MM_TEST_URL")
+	if base == "" {
+		t.Skip("manual live environment is not configured")
+	}
+	c := New(base, os.Getenv("MATTERMOST_BOT_TOKEN"), 30*time.Second)
+	ctx := t.Context()
+	me, err := c.Me(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if me.ID != os.Getenv("MM_TEST_BOT_ID") {
+		t.Fatal("unexpected bot")
+	}
+	t.Run("missing recipient", func(t *testing.T) {
+		found, err := c.MentionRecipientExists(t.Context(), []string{uuid.NewString()})
+		if err != nil || found {
+			t.Fatalf("expected no recipient, found %t, err = %v", found, err)
+		}
+	})
+	t.Run("visible mentionable group", func(t *testing.T) {
+		group := os.Getenv("MM_TEST_MENTION_GROUP")
+		if group == "" {
+			t.Skip("manual live mentionable group fixture is not configured")
+		}
+		ctx := t.Context()
+		var users []User
+		if err := c.json(ctx, "POST", "/users/usernames", []string{group}, &users); err != nil {
+			t.Fatal(err)
+		}
+		if slices.ContainsFunc(users, func(user User) bool { return user.Username == group && user.DeleteAt == 0 }) {
+			t.Fatal("group fixture also names an active user")
+		}
+		found, err := c.MentionRecipientExists(ctx, []string{group})
+		if err != nil || !found {
+			t.Fatalf("expected a visible mentionable group, found %t, err = %v", found, err)
+		}
+	})
+}
 
 // This test is opt-in and confined to the explicitly configured test channel.
 func TestLiveFileAndThread(t *testing.T) {

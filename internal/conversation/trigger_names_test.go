@@ -175,6 +175,11 @@ func TestHumanTriggerRespectsLeadingMention(t *testing.T) {
 		{name: "actual bot before other", message: "@ORPHEUS, проверь @titov_v", want: true},
 		{name: "bot with punctuation", message: "@orpheus. Проверь", want: true},
 		{name: "distinct dotted username", message: "@orpheus.example, cc @orpheus"},
+		{name: "Unicode letters extend bot token", message: "@orpheusбот help"},
+		{name: "Unicode after a dot extends bot token", message: "@orpheus.бот help"},
+		{name: "Unicode numbers extend bot token", message: "@orpheus² help"},
+		{name: "another at sign extends bot token", message: "@orpheus@alice help"},
+		{name: "non-handle prefix doesn't veto later bot mention", message: "@aliceбот cc @orpheus", want: true},
 		{name: "actual username ends in period", username: "orpheus.", message: "@orpheus. Проверь", want: true},
 		{name: "Setext leading mention", message: "@alice, please review\n---\n\ncc @orpheus"},
 		{name: "digit-prefixed recipient", message: "@123support, cc @orpheus"},
@@ -200,19 +205,56 @@ func TestLeadingMentionUsesKnownExactRecipientBeforePunctuation(t *testing.T) {
 	for _, tc := range []struct {
 		name       string
 		bot        string
+		body       string
 		recipients []string
 		want       bool
 	}{
-		{name: "punctuation", bot: "orpheus", want: true},
-		{name: "exact dotted recipient", bot: "orpheus", recipients: []string{"orpheus."}},
-		{name: "dotted bot retains its dot", bot: "orpheus.", want: true},
+		{name: "punctuation", bot: "orpheus", body: "@orpheus. help", want: true},
+		{name: "exact dotted recipient", bot: "orpheus", body: "@orpheus. help", recipients: []string{"orpheus."}},
+		{name: "dotted bot retains its dot", bot: "orpheus.", body: "@orpheus. help", want: true},
+		{name: "Unicode letters extend bot token", bot: "orpheus", body: "@orpheusбот help"},
+		{name: "non-handle prefix doesn't veto later bot mention", bot: "orpheus", body: "@aliceбот cc @orpheus", want: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			b, key, source := builder(t)
 			b.Bot.Username = tc.bot
 			source.mentionRecipients = tc.recipients
-			p := mattermost.Post{ID: key.Root, UserID: id(3), ChannelID: key.Channel, Message: "@orpheus. help", CreateAt: 1}
+			p := mattermost.Post{ID: key.Root, UserID: id(3), ChannelID: key.Channel, Message: tc.body, CreateAt: 1}
 			env, _, err := b.BuildMessages(t.Context(), key, mattermost.Channel{ID: key.Channel, Type: "O"}, []mattermost.Post{p}, Snapshot{}, true, time.Now())
+			if err != nil || (env.Anchor == p.ID) != tc.want {
+				t.Fatalf("anchor = %q, want admission %t, err = %v", env.Anchor, tc.want, err)
+			}
+		})
+	}
+}
+
+func TestConfiguredMentionAliasAdmission(t *testing.T) {
+	w := namedWorkflow(t, "trigger_names: ['@helper', '@channel']")
+	w.Since = time.Unix(0, 0)
+	for _, tc := range []struct {
+		name, body string
+		recipients []string
+		potential  bool
+		want       bool
+	}{
+		{name: "unclaimed alias", body: "@helper check", potential: true, want: true},
+		{name: "unclaimed alias with punctuation", body: "@helper. check", potential: true, want: true},
+		{name: "owned alias", body: "@helper check, cc @orpheus", recipients: []string{"helper"}, potential: true},
+		{name: "owned alias with punctuation", body: "@helper. check", recipients: []string{"helper"}, potential: true},
+		{name: "exact dotted recipient", body: "@helper. check", recipients: []string{"helper."}, potential: true},
+		{name: "broadcast", body: "@channel. check"},
+		{name: "unconfigured recipient", body: "@other check, cc @orpheus"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			b, key, source := builder(t)
+			b.Workflow = w
+			source.mentionRecipients = tc.recipients
+			channel := mattermost.Channel{ID: key.Channel, Type: "O"}
+			p := mattermost.Post{ID: key.Root, UserID: id(3), ChannelID: key.Channel, Message: tc.body, CreateAt: 1}
+			if got := b.Trigger(p, channel, false, mattermost.User{ID: p.UserID}); got != tc.potential {
+				t.Fatalf("potential trigger = %t, want %t", got, tc.potential)
+			}
+			env, _, err := b.BuildMessages(t.Context(), key, channel, []mattermost.Post{p}, Snapshot{}, true, time.Now())
 			if err != nil || (env.Anchor == p.ID) != tc.want {
 				t.Fatalf("anchor = %q, want admission %t, err = %v", env.Anchor, tc.want, err)
 			}

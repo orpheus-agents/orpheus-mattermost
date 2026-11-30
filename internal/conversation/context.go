@@ -61,10 +61,7 @@ func Mention(body string, names []string) bool {
 					}
 					valid = valid && slashes%2 == 0
 				}
-				if end < len(s) {
-					next, _ := utf8.DecodeRuneInString(s[end:])
-					valid = valid && !unicode.IsLetter(next) && !unicode.IsDigit(next) && next != '_' && next != '-'
-				}
+				valid = valid && !continuesMention(strings.TrimLeft(s[end:], "."))
 				if valid {
 					found = true
 					return ast.WalkStop, nil
@@ -123,6 +120,8 @@ func SelfTrigger(p mattermost.Post, bot mattermost.User) bool {
 	return p.UserID == bot.ID && p.RootID == "" && Mention(p.Message, []string{bot.Username})
 }
 
+// Trigger checks local admission rules. BuildMessages resolves ambiguous
+// recipients before accepting a post as an input.
 func (b Builder) Trigger(p mattermost.Post, channel mattermost.Channel, existing bool, user mattermost.User) bool {
 	if p.DeleteAt != 0 || strings.HasPrefix(p.Type, "system_") || p.Type == "system_ephemeral" {
 		return false
@@ -134,8 +133,11 @@ func (b Builder) Trigger(p mattermost.Post, channel mattermost.Channel, existing
 		if !slices.Contains(b.Workflow.TriggerBotIDs, p.UserID) {
 			return false
 		}
-	} else if addressesSomeoneElse(p.Message, b.Bot.Username) {
-		return false
+	} else {
+		handle := leadingMention(p.Message)
+		if handle != "" && !mentionsBotWithSuffix(handle, b.Bot.Username) {
+			return !broadcastMention(handle) && matchesConfiguredAddress(p.Message, b.Workflow)
+		}
 	}
 	if strings.TrimSpace(p.Message) == "" && len(p.FileIDs) == 0 {
 		return false
@@ -304,7 +306,7 @@ func (b Builder) buildMessages(ctx context.Context, key Key, channel mattermost.
 		}
 		if trigger && !u.IsBot && humanAuthoredPost(p, b.Bot.ID) {
 			handle := leadingMention(p.Message)
-			if possible := possibleLongerRecipients(handle, b.Bot.Username); len(possible) > 0 {
+			if possible := competingRecipients(handle, b.Bot.Username); len(possible) > 0 {
 				other, checked := otherRecipients[handle]
 				if !checked {
 					other, err = b.Source.MentionRecipientExists(ctx, possible)

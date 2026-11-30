@@ -291,7 +291,11 @@ underscores. The bot's exact username takes precedence over punctuation.
 If trailing handle characters could be punctuation after the bot's name,
 the connector checks longer handles against Mattermost first. For example,
 `@orpheus.` addresses the bot `orpheus` if no visible recipient uses the exact
-handle `orpheus.`.
+handle `orpheus.`. Adjacent Unicode letters or numbers are part of the same
+token, so `@orpheusбот` does not address `orpheus`. A configured alias such as
+`@helper` can address the bot when it matches the opening-line rule and no
+visible active account or mentionable group owns the handle. Broadcast
+mentions such as `@channel` take precedence over aliases.
 
 Leading whitespace is ignored for a paragraph or Setext heading. An apparent
 mention inside indented or fenced code, or one preceded by Markdown markup

@@ -11,6 +11,17 @@ and the public AgentBox `codex` template rebuilt with envd 0.6.16 and Python 3.1
 The test profile uses Codex with an image-capable model and `view_image`.
 Other templates and profiles need their own live checks.
 
+Check new Mattermost REST calls against the routes and request and response
+contracts of the supported server version. For lookups that affect post
+admission, test them with the connector bot's permissions.
+
+`TestLiveMentionGroupLookup` uses the recipient lookup used for post admission.
+Set `MM_TEST_URL`, `MM_TEST_BOT_ID`, and `MATTERMOST_BOT_TOKEN` to check that a
+missing handle resolves to no recipient, including on unlicensed servers.
+For a positive group match, also set `MM_TEST_MENTION_GROUP` to an existing
+mentionable group handle visible to the bot and unused by any active user.
+The test only reads from Mattermost.
+
 `TestLiveOrpheusImagesAndOutput` checks control images with random filenames:
 
 1. Recognize a red triangle in the first run and a blue circle delivered as an
