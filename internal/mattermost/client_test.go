@@ -304,7 +304,7 @@ func TestMentionRecipientExists(t *testing.T) {
 				}
 			}))
 			defer server.Close()
-			got, err := New(server.URL, "token", time.Second).MentionRecipientExists(t.Context(), []string{handle})
+			got, err := New(server.URL, "token", time.Second).MentionRecipientExists(t.Context(), Channel{}, []string{handle})
 			wantErr := tc.groupStatus == 404 || tc.groupStatus == 429
 			if got != tc.want || (err != nil) != wantErr || err != nil && Status(err) != tc.groupStatus {
 				t.Fatalf("recipient exists = %t, want %t, err = %v", got, tc.want, err)
@@ -338,8 +338,66 @@ func TestMentionRecipientExistsSearchesAllGroupPages(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	got, err := New(server.URL, "token", time.Second).MentionRecipientExists(t.Context(), []string{"orpheus._", "orpheus."})
+	got, err := New(server.URL, "token", time.Second).MentionRecipientExists(t.Context(), Channel{}, []string{"orpheus._", "orpheus."})
 	if !got || err != nil {
 		t.Fatalf("recipient exists = %t, err = %v", got, err)
+	}
+}
+
+func TestMentionRecipientRespectsGroupScope(t *testing.T) {
+	const (
+		teamID        = "tttttttttttttttttttttttttt"
+		channelID     = "cccccccccccccccccccccccccc"
+		teamPath      = "/api/v4/teams/" + teamID
+		channelGroups = "/api/v4/channels/" + channelID + "/groups"
+		teamGroups    = teamPath + "/groups"
+		ldapGroup     = `{"name":"orpheus.","source":"ldap","allow_reference":true}`
+		customGroup   = `{"name":"orpheus.","source":"custom","allow_reference":true}`
+	)
+	for _, tc := range []struct {
+		name, global, scoped                    string
+		channelRestricted, teamRestricted, want bool
+		extraPaths                              []string
+	}{
+		{name: "unrelated LDAP group in a restricted channel", global: ldapGroup, channelRestricted: true, teamRestricted: true, extraPaths: []string{channelGroups}},
+		{name: "associated channel group", global: ldapGroup, scoped: ldapGroup, channelRestricted: true, want: true, extraPaths: []string{channelGroups}},
+		{name: "unrelated LDAP group in a restricted team", global: ldapGroup, teamRestricted: true, extraPaths: []string{teamPath, teamGroups}},
+		{name: "associated team group", global: ldapGroup, scoped: ldapGroup, teamRestricted: true, want: true, extraPaths: []string{teamPath, teamGroups}},
+		{name: "global LDAP group in unrestricted team", global: ldapGroup, want: true, extraPaths: []string{teamPath}},
+		{name: "custom group in restricted channel", global: customGroup, channelRestricted: true, want: true},
+		{name: "no match skips scope requests", channelRestricted: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var paths []string
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+				paths = append(paths, req.URL.Path)
+				switch req.URL.Path {
+				case "/api/v4/users/usernames":
+					_, _ = fmt.Fprint(w, "[]")
+				case "/api/v4/groups":
+					_, _ = fmt.Fprintf(w, "[%s]", tc.global)
+				case teamPath:
+					_, _ = fmt.Fprintf(w, `{"group_constrained":%t}`, tc.teamRestricted)
+				case channelGroups, teamGroups:
+					if req.URL.Query().Get("q") != "orpheus." || req.URL.Query().Get("filter_allow_reference") != "true" {
+						t.Errorf("unexpected group filters: %s", req.URL.RawQuery)
+					}
+					_, _ = fmt.Fprintf(w, `{"groups":[%s]}`, tc.scoped)
+				default:
+					t.Errorf("unexpected endpoint %s", req.URL.Path)
+					w.WriteHeader(http.StatusNotFound)
+				}
+			}))
+			channel := Channel{ID: channelID, TeamID: teamID, GroupConstrained: tc.channelRestricted}
+			got, err := New(server.URL, "test", time.Second).MentionRecipientExists(t.Context(), channel, []string{"orpheus."})
+			server.Close()
+			if got != tc.want || err != nil {
+				t.Fatalf("recipient exists = %t, want %t, err = %v", got, tc.want, err)
+			}
+			wantPaths := append([]string{"/api/v4/users/usernames", "/api/v4/groups"}, tc.extraPaths...)
+			if !slices.Equal(paths, wantPaths) {
+				t.Fatalf("requested %v, want %v", paths, wantPaths)
+			}
+		})
 	}
 }

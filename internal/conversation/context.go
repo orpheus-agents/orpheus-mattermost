@@ -82,7 +82,7 @@ type ContextSource interface {
 	Post(context.Context, string) (mattermost.Post, error)
 	Thread(context.Context, string) ([]mattermost.Post, error)
 	User(context.Context, string) (mattermost.User, error)
-	MentionRecipientExists(context.Context, []string) (bool, error)
+	MentionRecipientExists(context.Context, mattermost.Channel, []string) (bool, error)
 	Channel(context.Context, string) (mattermost.Channel, error)
 	Files(context.Context, string) ([]mattermost.FileInfo, error)
 }
@@ -319,7 +319,7 @@ func (b Builder) buildMessages(ctx context.Context, key Key, channel mattermost.
 						deferredPosts[p.ID] = true
 						continue
 					}
-					other, err = b.Source.MentionRecipientExists(ctx, possible)
+					other, err = b.Source.MentionRecipientExists(ctx, channel, possible)
 					if err != nil {
 						if transferred == nil || ctx.Err() != nil {
 							return Envelope{}, nil, err

@@ -99,7 +99,7 @@ func (s *threadAuthorSource) User(ctx context.Context, id string) (mattermost.Us
 	return s.fakeSource.User(ctx, id)
 }
 
-func (s *threadAuthorSource) MentionRecipientExists(_ context.Context, handles []string) (bool, error) {
+func (s *threadAuthorSource) MentionRecipientExists(_ context.Context, _ mattermost.Channel, handles []string) (bool, error) {
 	return slices.Contains(handles, s.mentionRecipient), nil
 }
 

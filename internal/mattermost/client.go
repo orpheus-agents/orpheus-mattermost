@@ -40,12 +40,13 @@ type Post struct {
 func (p Post) Root() string { return cmp.Or(p.RootID, p.ID) }
 
 type Channel struct {
-	ID          string `json:"id"`
-	TeamID      string `json:"team_id"`
-	Name        string `json:"name"`
-	DisplayName string `json:"display_name"`
-	Type        string `json:"type"`
-	DeleteAt    int64  `json:"delete_at"`
+	GroupConstrained bool   `json:"group_constrained"`
+	ID               string `json:"id"`
+	TeamID           string `json:"team_id"`
+	Name             string `json:"name"`
+	DisplayName      string `json:"display_name"`
+	Type             string `json:"type"`
+	DeleteAt         int64  `json:"delete_at"`
 }
 type User struct {
 	ID       string `json:"id"`
@@ -186,7 +187,7 @@ func (c *Client) recipientJSON(ctx context.Context, method, path string, input, 
 
 // MentionRecipientExists looks up exact handles. The final handle must be a
 // prefix of the others so all candidates can be found by one group search.
-func (c *Client) MentionRecipientExists(ctx context.Context, handles []string) (bool, error) {
+func (c *Client) MentionRecipientExists(ctx context.Context, channel Channel, handles []string) (bool, error) {
 	if len(handles) == 0 {
 		return false, nil
 	}
@@ -202,11 +203,54 @@ func (c *Client) MentionRecipientExists(ctx context.Context, handles []string) (
 		// Only shared-channel usernames can contain colons.
 		return false, nil
 	}
-	type mentionGroup struct {
-		Name           string `json:"name"`
-		AllowReference bool   `json:"allow_reference"`
-		DeleteAt       int64  `json:"delete_at"`
+	matches := func(group mentionGroup) bool {
+		return group.AllowReference && group.DeleteAt == 0 && slices.Contains(handles, group.Name)
 	}
+	// Custom groups remain available even in group-constrained channels and
+	// teams. Only check associations when the global search finds another match.
+	var linkedGroup bool
+	found, err := c.searchMentionGroups(ctx, "", prefix, func(group mentionGroup) bool {
+		if !matches(group) {
+			return false
+		}
+		if group.Source == "custom" || !channel.GroupConstrained && channel.TeamID == "" {
+			return true
+		}
+		linkedGroup = true
+		return false
+	})
+	if found || err != nil || !linkedGroup {
+		return found, err
+	}
+	if channel.GroupConstrained {
+		return c.searchMentionGroups(ctx, "/channels/"+url.PathEscape(channel.ID), prefix, matches)
+	}
+	teamPath := "/teams/" + url.PathEscape(channel.TeamID)
+	var team struct {
+		GroupConstrained bool `json:"group_constrained"`
+	}
+	err = c.recipientJSON(ctx, http.MethodGet, teamPath, nil, &team)
+	switch Status(err) {
+	case http.StatusForbidden, http.StatusNotFound:
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if !team.GroupConstrained {
+		return true, nil
+	}
+	return c.searchMentionGroups(ctx, teamPath, prefix, matches)
+}
+
+type mentionGroup struct {
+	Name           string `json:"name"`
+	Source         string `json:"source"`
+	AllowReference bool   `json:"allow_reference"`
+	DeleteAt       int64  `json:"delete_at"`
+}
+
+func (c *Client) searchMentionGroups(ctx context.Context, scope, prefix string, match func(mentionGroup) bool) (bool, error) {
 	const perPage = 100
 	query := url.Values{
 		"q":                      {prefix},
@@ -215,20 +259,28 @@ func (c *Client) MentionRecipientExists(ctx context.Context, handles []string) (
 	}
 	for page := 0; ; page++ {
 		query.Set("page", strconv.Itoa(page))
+		path := scope + "/groups?" + query.Encode()
 		var groups []mentionGroup
-		err := c.recipientJSON(ctx, http.MethodGet, "/groups?"+query.Encode(), nil, &groups)
+		var err error
+		if scope == "" {
+			err = c.recipientJSON(ctx, http.MethodGet, path, nil, &groups)
+		} else {
+			var response struct {
+				Groups []mentionGroup `json:"groups"`
+			}
+			err = c.recipientJSON(ctx, http.MethodGet, path, nil, &response)
+			groups = response.Groups
+		}
 		switch Status(err) {
 		case http.StatusNotImplemented, http.StatusForbidden:
-			// An unlicensed server returns 501. A forbidden list is unavailable
-			// to the bot, so there are no visible groups to consider.
+			// An unlicensed server returns 501. An inaccessible list cannot
+			// establish a competing recipient in the current scope.
 			return false, nil
 		}
 		if err != nil {
 			return false, err
 		}
-		if slices.ContainsFunc(groups, func(group mentionGroup) bool {
-			return group.AllowReference && group.DeleteAt == 0 && slices.Contains(handles, group.Name)
-		}) {
+		if slices.ContainsFunc(groups, match) {
 			return true, nil
 		}
 		if len(groups) < perPage {
