@@ -70,6 +70,7 @@ func id(n int) string { return fmt.Sprintf("%026d", n) }
 
 type contextSource struct {
 	mentionRecipients []string
+	mentionError      error
 	posts             map[string]mattermost.Post
 	threads           int
 	users             map[string]mattermost.User
@@ -79,6 +80,9 @@ type contextSource struct {
 }
 
 func (s *contextSource) MentionRecipientExists(_ context.Context, handles []string) (bool, error) {
+	if s.mentionError != nil {
+		return false, s.mentionError
+	}
 	return slices.ContainsFunc(handles, func(handle string) bool { return slices.Contains(s.mentionRecipients, handle) }), nil
 }
 func (s *contextSource) Post(_ context.Context, id string) (mattermost.Post, error) {
@@ -162,6 +166,44 @@ func firstPostFrontMatter(t *testing.T, text string) map[string]any {
 		t.Fatal(err)
 	}
 	return fields
+}
+
+func TestBuildMessagesScopesRecipientLookupToBatch(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		window  time.Duration
+		delay   time.Duration
+		inBatch bool
+	}{
+		{name: "same timestamp with zero window", inBatch: true},
+		{name: "later with zero window", delay: time.Millisecond},
+		{name: "at window boundary", window: time.Second, delay: time.Second, inBatch: true},
+		{name: "after window boundary", window: time.Second, delay: time.Second + time.Millisecond},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			b, key, source := builder(t)
+			b.Workflow.MessageBatchWindow = config.Duration(tc.window)
+			source.mentionError = &mattermost.HTTPError{Status: 429}
+			channel := mattermost.Channel{Type: "O"}
+			first := mattermost.Post{ID: key.Root, ChannelID: key.Channel, UserID: id(3), CreateAt: 1000, Message: "@orpheus first"}
+			later := mattermost.Post{ID: id(4), RootID: key.Root, ChannelID: key.Channel, UserID: id(3), CreateAt: first.CreateAt + tc.delay.Milliseconds(), Message: "@orpheus. second"}
+			now := time.Unix(10, 0)
+			env, _, err := b.BuildMessages(t.Context(), key, channel, []mattermost.Post{first, later}, Snapshot{}, true, now)
+			if tc.inBatch {
+				if env.Anchor != "" || mattermost.Status(err) != 429 {
+					t.Fatalf("expected retry of the same batch, anchor = %q, err = %v", env.Anchor, err)
+				}
+				return
+			}
+			if err != nil || env.Anchor != first.ID || !slices.Equal(env.TriggerIDs, []string{first.ID}) {
+				t.Fatalf("expected first trigger only, anchor = %q, triggers = %v, err = %v", env.Anchor, env.TriggerIDs, err)
+			}
+			env, _, err = b.BuildMessages(t.Context(), key, channel, []mattermost.Post{later}, Snapshot{}, true, now)
+			if env.Anchor != "" || mattermost.Status(err) != 429 {
+				t.Fatalf("expected retry of the next batch, anchor = %q, err = %v", env.Anchor, err)
+			}
+		})
+	}
 }
 
 func TestBuildMessagesKeepsPostsSeparate(t *testing.T) {

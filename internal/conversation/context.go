@@ -285,10 +285,14 @@ func (b Builder) buildMessages(ctx context.Context, key Key, channel mattermost.
 		})
 	}
 	otherRecipients := map[string]bool{}
-	var candidates []mattermost.Post
+	batchWindow := b.Workflow.MessageBatchWindow.Value()
+	// Transfers rebuild context from the entire fetched thread. Normal
+	// admission narrows the window as soon as the first trigger is accepted.
+	var end int64 = math.MaxInt64
+	var triggers []mattermost.Post
 	pendingTriggers := map[string]bool{}
 	for _, p := range posts {
-		if p.DeleteAt != 0 || p.UserID == b.Bot.ID && !SelfTrigger(p, b.Bot) || strings.HasPrefix(p.Type, "system_") || p.CreateAt < b.Workflow.Since.UnixMilli() || known[p.ID] {
+		if p.CreateAt > end || p.DeleteAt != 0 || p.UserID == b.Bot.ID && !SelfTrigger(p, b.Bot) || strings.HasPrefix(p.Type, "system_") || p.CreateAt < b.Workflow.Since.UnixMilli() || known[p.ID] {
 			continue
 		}
 		u, err := userFor(p.UserID)
@@ -318,13 +322,17 @@ func (b Builder) buildMessages(ctx context.Context, key Key, channel mattermost.
 				trigger = !other
 			}
 		}
-		if trigger {
-			if transferred != nil {
-				pendingTriggers[p.ID] = true
-			} else {
-				candidates = append(candidates, p)
-			}
+		if !trigger {
+			continue
 		}
+		if transferred != nil {
+			pendingTriggers[p.ID] = true
+			continue
+		}
+		if len(triggers) == 0 {
+			end = p.CreateAt + batchWindow.Milliseconds()
+		}
+		triggers = append(triggers, p)
 	}
 	frozenPosts := map[string]bool{}
 	if transferred != nil {
@@ -335,21 +343,12 @@ func (b Builder) buildMessages(ctx context.Context, key Key, channel mattermost.
 				frozenPosts[version.ID] = true
 			}
 		}
-		candidates = []mattermost.Post{{ID: transferred.envelope.Anchor, CreateAt: now.UnixMilli()}}
+		triggers = []mattermost.Post{{ID: transferred.envelope.Anchor, CreateAt: now.UnixMilli()}}
 	}
-	if len(candidates) == 0 {
+	if len(triggers) == 0 || transferred == nil && batchWindow > 0 && now.UnixMilli() < end {
 		return Envelope{}, nil, nil
 	}
-	anchor := candidates[0]
-	end := anchor.CreateAt + b.Workflow.MessageBatchWindow.Value().Milliseconds()
-	if transferred != nil {
-		// Posts are already bounded by the fetched thread. Do not depend on
-		// connector/Mattermost clock alignment when restoring the context.
-		end = math.MaxInt64
-	}
-	if transferred == nil && b.Workflow.MessageBatchWindow.Value() > 0 && now.UnixMilli() < end {
-		return Envelope{}, nil, nil
-	}
+	anchor := triggers[0]
 	base := Envelope{Schema: 1, Source: key.Source, Workflow: key.Workflow, Revision: b.Workflow.EffectiveRevision, Channel: key.Channel, Root: key.Root, Anchor: anchor.ID, Kind: "initial", Render: Render{renderVersion, b.Workflow.MaxPostChars, *b.Workflow.SendCommentary}}
 	if !existing {
 		target, err := taggedProfile(anchor.Message, b.Workflow.ProfileByTag, b.Workflow.SandboxTemplate)
@@ -361,12 +360,6 @@ func (b Builder) buildMessages(ctx context.Context, key Key, channel mattermost.
 		base.TagTarget = target
 	} else if initial {
 		base.TagTarget = snapshot.Sessions[len(snapshot.Sessions)-1].TagTarget
-	}
-	var triggers []mattermost.Post
-	for _, p := range candidates {
-		if p.CreateAt <= end {
-			triggers = append(triggers, p)
-		}
 	}
 	fileCache := map[string][]mattermost.FileInfo{}
 	// Cache unavailable names too, including across request-budget retries.
