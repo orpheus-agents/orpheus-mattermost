@@ -79,8 +79,12 @@ func TestEmbeddedBeforeRunDiagnostics(t *testing.T) {
 			defer server.Close()
 			diagnosticEnv(t, t.TempDir(), server.URL)
 			diagnosticFailure(t, sandbox.BeforeRun(), "stage=bot_verification", fmt.Sprintf("HTTPError: HTTP %d", status))
-			if count := requests.Load(); count != 1 {
-				t.Fatalf("unexpected request count: %d", count)
+			want := int64(1)
+			if status == http.StatusServiceUnavailable {
+				want = 2
+			}
+			if count := requests.Load(); count != want {
+				t.Fatalf("request count = %d, want %d", count, want)
 			}
 		})
 	}
