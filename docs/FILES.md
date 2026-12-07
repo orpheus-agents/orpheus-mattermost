@@ -100,6 +100,12 @@ manifest after each upload. Retries use the sealed bytes, not a changed outbox.
 Symlinks and workspace escapes are rejected. Per-file and per-run locks serialize
 preparation and export; incomplete temporary copies cannot be published.
 
+`after_run` contacts Mattermost only when the snapshot has files left to upload.
+Each HTTP request from the file hooks gets at most one retry. Reads retry
+transient network failures and HTTP 429, 502, 503 or 504. Uploads retry HTTP 429,
+temporary DNS failures and refused connections. The hook respects a
+`Retry-After` delay of up to five seconds and returns the failure for longer delays.
+
 One output set belongs to `Run.final_message.id`, the last answer. Files attach
 to its first text chunk. If there is no final message, the connector creates a
 file-only post. Earlier answers and progress messages do not consume the set.

@@ -1,8 +1,10 @@
 """Mattermost file hooks. Python 3 standard library only; no template installation."""
 import contextlib
+from email.utils import parsedate_to_datetime
 import errno
 import fcntl
 import hashlib
+import http.client
 import json
 import os
 import re
@@ -11,6 +13,7 @@ import socket
 import ssl
 import stat
 import sys
+import time
 import unicodedata
 import urllib.error
 import urllib.request
@@ -426,7 +429,7 @@ class Store:
         except FileNotFoundError:
             pass
 
-    def export_output(self, target, export):
+    def export_output(self, connect, export):
         require(all(valid_run(export[k]) for k in ('run_id', 'session_id')) and
                 all(valid_id(export[k]) for k in ('bot_id', 'channel_id')) and export['source_id'],
                 'invalid export identity')
@@ -444,15 +447,16 @@ class Store:
                 pass
             output['stage'] = 'uploading'
             self.json(manifest, output)
-            for file in output['files']:
-                if file.get('file_id'):
-                    continue
-                data = self.read(base + '/sealed/' + file['path'], export['limits']['max_output_bytes'])
-                require(len(data) == file['size_bytes'] and digest(data) == file['sha256'], 'sealed snapshot damaged')
-                uploaded = target.upload(export['channel_id'], file['name'], data)
-                require(valid_id(uploaded['id']) and uploaded['size'] == file['size_bytes'], 'invalid upload response')
-                file['file_id'] = uploaded['id']
-                self.json(manifest, output)
+            pending = [file for file in output['files'] if not file.get('file_id')]
+            if pending:
+                target = connect()
+                for file in pending:
+                    data = self.read(base + '/sealed/' + file['path'], export['limits']['max_output_bytes'])
+                    require(len(data) == file['size_bytes'] and digest(data) == file['sha256'], 'sealed snapshot damaged')
+                    uploaded = target.upload(export['channel_id'], file['name'], data)
+                    require(valid_id(uploaded['id']) and uploaded['size'] == file['size_bytes'], 'invalid upload response')
+                    file['file_id'] = uploaded['id']
+                    self.json(manifest, output)
             output['stage'] = 'ready'
             validate_output(output, export)
             self.json(manifest, output)
@@ -495,6 +499,35 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
+def retry_delay(error, read_only):
+    delay = 0.5
+    if isinstance(error, urllib.error.HTTPError):
+        if error.code != 429 and not (read_only and error.code in (502, 503, 504)):
+            return None
+        retry_after = error.headers.get('Retry-After') if error.headers else None
+        if retry_after:
+            try:
+                if retry_after.isascii() and retry_after.isdecimal():
+                    seconds = int(retry_after)
+                else:
+                    seconds = parsedate_to_datetime(retry_after).timestamp() - time.time()
+            except (ValueError, OverflowError, OSError):
+                return None
+            delay = max(delay, seconds)
+        return delay if delay <= 5 else None
+    if isinstance(error, urllib.error.URLError):
+        error = error.reason
+    if isinstance(error, socket.gaierror) and error.errno == socket.EAI_AGAIN:
+        return delay
+    if isinstance(error, ConnectionRefusedError):
+        return delay
+    # A failed read can be replayed. A lost upload response may hide a successful write.
+    if read_only and isinstance(error, (TimeoutError, socket.timeout, ConnectionResetError, ConnectionAbortedError,
+                                        BrokenPipeError, http.client.IncompleteRead)):
+        return delay
+    return None
+
+
 class Mattermost:
     def __init__(self, base, token):
         self.base = base.rstrip('/') + '/api/v4/'
@@ -506,6 +539,18 @@ class Mattermost:
         if content_type:
             headers['Content-Type'] = content_type
         request = urllib.request.Request(self.base + path, data=data, headers=headers)
+        try:
+            return self.read_response(request, limit)
+        except (OSError, http.client.IncompleteRead) as error:
+            delay = retry_delay(error, read_only=data is None)
+            if delay is None:
+                raise
+            if isinstance(error, urllib.error.HTTPError):
+                error.close()
+        time.sleep(delay)
+        return self.read_response(request, limit)
+
+    def read_response(self, request, limit):
         with self.http.open(request, timeout=30) as response:
             raw = response.read(limit + 1)
             require(len(raw) <= limit, 'HTTP response exceeds limit')
@@ -532,6 +577,15 @@ class Mattermost:
         return result['file_infos'][0]
 
 
+def connect_mattermost(bot_id):
+    with step('mattermost_configuration'):
+        source = Mattermost(os.environ['MM_BASE_URL'], os.environ[os.environ['MM_TOKEN_ENV']])
+    with step('bot_verification'):
+        bot = json.loads(source.request('users/me'))
+        require(bot['id'] == bot_id, 'mattermost bot identity mismatch')
+    return source
+
+
 def main(command):
     with step('workspace_access'):
         store = Store(os.environ['ORPHEUS_WORKSPACE_PATH'])
@@ -555,24 +609,22 @@ def main(command):
             require(len(raw.encode()) <= 65536, 'input request exceeds ENV limit')
             request = json.loads(raw)
             validate_request(request)
-        with step('mattermost_configuration'):
-            source = Mattermost(os.environ['MM_BASE_URL'], os.environ[os.environ['MM_TOKEN_ENV']])
-        with step('bot_verification'):
-            bot = json.loads(source.request('users/me'))
-            require(bot['id'] == os.environ['MM_EXPECTED_BOT_ID'], 'mattermost bot identity mismatch')
         with step('input_identity'):
             require(request['source_id'] == os.environ['MM_SOURCE_ID'] and
                     request['channel_id'] == os.environ['MM_CHANNEL_ID'], 'input request identity mismatch')
+            bot_id = os.environ['MM_EXPECTED_BOT_ID']
         if command == 'prepare-input':
+            source = connect_mattermost(bot_id)
             with step('input_preparation'):
                 store.prepare(source, request)
             with step('run_initialization'):
                 store.begin_run(os.environ['ORPHEUS_RUN_ID'], request)
         elif command == 'export-output':
             with step('output_export'):
-                output = store.export_output(source, dict(source_id=request['source_id'], bot_id=bot['id'],
-                    channel_id=request['channel_id'], session_id=os.environ['ORPHEUS_SESSION_ID'],
-                    run_id=os.environ['ORPHEUS_RUN_ID'], limits=request['limits']))
+                output = store.export_output(lambda: connect_mattermost(bot_id),
+                    dict(source_id=request['source_id'], bot_id=bot_id, channel_id=request['channel_id'],
+                         session_id=os.environ['ORPHEUS_SESSION_ID'], run_id=os.environ['ORPHEUS_RUN_ID'],
+                         limits=request['limits']))
             with step('output_result'):
                 print(encode(output).decode())
         else:

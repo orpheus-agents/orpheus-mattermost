@@ -114,6 +114,71 @@ class DiagnosticsTest(unittest.TestCase):
         current = json.loads((Path(self.temp.name) / f.BASE / 'current-run.json').read_text())
         self.assertEqual(current['run_id'], self.run)
 
+    def test_empty_export_does_not_connect_to_mattermost(self):
+        output = io.StringIO()
+        with patch.dict(os.environ, self.env, clear=True), \
+                patch.object(f.Mattermost, 'request', side_effect=TimeoutError) as request, \
+                contextlib.redirect_stdout(output):
+            f.main('export-output')
+        request.assert_not_called()
+        manifest = json.loads(output.getvalue())
+        self.assertEqual(manifest['bot_id'], ID)
+        self.assertEqual(manifest['run_id'], self.run)
+        self.assertEqual(manifest['stage'], 'ready')
+        self.assertEqual(manifest['files'], [])
+
+    def test_request_retries_transient_get_failure_once(self):
+        source = f.Mattermost('https://example.invalid', SECRET)
+        errors = [
+            urllib.error.HTTPError(SECRET, 503, SECRET, {}, io.BytesIO()),
+            urllib.error.URLError(socket.gaierror(socket.EAI_AGAIN, SECRET)),
+            TimeoutError(SECRET),
+            http.client.IncompleteRead(b'incomplete'),
+        ]
+        for error in errors:
+            with self.subTest(error=type(error).__name__):
+                with patch.object(source, 'read_response', side_effect=[error, b'ok']) as read, \
+                        patch.object(f.time, 'sleep') as sleep:
+                    self.assertEqual(source.request('users/me'), b'ok')
+                self.assertEqual(read.call_count, 2)
+                self.assertEqual(read.call_args_list[0], read.call_args_list[1])
+                sleep.assert_called_once_with(0.5)
+
+    def test_request_propagates_second_failure(self):
+        source = f.Mattermost('https://example.invalid', SECRET)
+        second = TimeoutError(SECRET)
+        with patch.object(source, 'read_response', side_effect=[TimeoutError(), second]) as read, \
+                patch.object(f.time, 'sleep') as sleep, self.assertRaises(TimeoutError) as caught:
+            source.request('users/me')
+        self.assertIs(caught.exception, second)
+        self.assertEqual(read.call_count, 2)
+        sleep.assert_called_once()
+
+    def test_request_does_not_retry_permanent_or_ambiguous_failures(self):
+        source = f.Mattermost('https://example.invalid', SECRET)
+        cases = [
+            (None, urllib.error.HTTPError(SECRET, 403, SECRET, {}, None)),
+            (None, urllib.error.HTTPError(SECRET, 429, SECRET, {'Retry-After': '60'}, None)),
+            (None, urllib.error.URLError(socket.gaierror(socket.EAI_NONAME, SECRET))),
+            (None, ssl.SSLCertVerificationError(1, SECRET)),
+            (b'upload', urllib.error.HTTPError(SECRET, 502, SECRET, {}, None)),
+            (b'upload', TimeoutError(SECRET)),
+            (b'upload', http.client.RemoteDisconnected(SECRET)),
+        ]
+        for data, error in cases:
+            with self.subTest(data=data, error=type(error).__name__):
+                with patch.object(source, 'read_response', side_effect=error) as read, \
+                        patch.object(f.time, 'sleep') as sleep, self.assertRaises(type(error)):
+                    source.request('files', data=data)
+                read.assert_called_once()
+                sleep.assert_not_called()
+
+    def test_retry_after_accepts_seconds_and_http_dates(self):
+        with patch.object(f.time, 'time', return_value=0):
+            for retry_after in ('2', 'Thu, 01 Jan 1970 00:00:02 GMT'):
+                error = urllib.error.HTTPError(SECRET, 429, SECRET, {'Retry-After': retry_after}, None)
+                self.assertEqual(f.retry_delay(error, read_only=False), 2)
+
     def test_configuration_and_identity_stages(self):
         cases = [
             ('workspace_access', 'ORPHEUS_WORKSPACE_PATH', None, 'KeyError'),
