@@ -136,7 +136,7 @@ class FilesTest(unittest.TestCase):
         self.req['limits']['max_output_files'] = 20
         for i in range(20):
             self.outbox(f'{i:02d}.txt')
-        result = self.store.export_output(self.source, self.export())
+        result = self.store.export_output(lambda: self.source, self.export())
         self.assertEqual(len(result['files']), 20)
         self.assertEqual(len(self.source.uploads), 20)
         self.run = str(uuid.uuid4())
@@ -144,7 +144,7 @@ class FilesTest(unittest.TestCase):
         for i in range(21):
             self.outbox(f'{i:02d}.txt')
         with self.assertRaisesRegex(ValueError, 'output file count exceeded'):
-            self.store.export_output(self.source, self.export())
+            self.store.export_output(lambda: self.source, self.export())
         self.assertEqual(self.source.uploads, [])
 
     def test_link_channel_and_post_association(self):
@@ -220,13 +220,13 @@ class FilesTest(unittest.TestCase):
         self.outbox('sub/b.txt', b'def')
         self.source.fail_at = 2
         with self.assertRaises(OSError):
-            self.store.export_output(self.source, export)
+            self.store.export_output(lambda: self.source, export)
         self.store.write(first, b'changed')
         self.outbox('new.txt')
-        output = self.store.export_output(self.source, export)
+        output = self.store.export_output(lambda: self.source, export)
         self.assertEqual([x['sha256'] for x in output['files']], [f.digest(b'abc'), f.digest(b'def')])
         self.assertEqual(self.source.uploads, [('a.txt', b'abc'), ('b.txt', b'def'), ('b.txt', b'def')])
-        self.store.export_output(self.source, export)
+        self.store.export_output(lambda: self.fail('completed export attempted to reconnect'), export)
         self.assertEqual(len(self.source.uploads), 3)
 
     def test_damaged_snapshot_and_manifest(self):
@@ -234,14 +234,14 @@ class FilesTest(unittest.TestCase):
         self.outbox()
         self.source.fail_at = 1
         with self.assertRaises(OSError):
-            self.store.export_output(self.source, export)
+            self.store.export_output(lambda: self.source, export)
         sealed = f'{f.BASE}/output/{self.run}/sealed/snapshot/report.txt'
         self.store.write(sealed, b'bad')
         with self.assertRaisesRegex(ValueError, 'damaged'):
-            self.store.export_output(self.source, export)
+            self.store.export_output(lambda: self.source, export)
         self.store.write(f'{f.BASE}/output/{self.run}/upload-manifest.json', b'{}')
         with self.assertRaises((KeyError, ValueError)):
-            self.store.export_output(self.source, export)
+            self.store.export_output(lambda: self.source, export)
 
     def test_process_crash_during_snapshot_never_commits_partial_files(self):
         export = self.export()
@@ -269,33 +269,34 @@ store.seal(json.loads(sys.argv[3]))
         self.assertFalse((base / 'sealed').exists())
         self.assertFalse((base / 'upload-manifest.json').exists())
         self.store.write(first, b'new')
-        result = self.store.export_output(self.source, export)
+        result = self.store.export_output(lambda: self.source, export)
         self.assertEqual(result['stage'], 'ready')
         self.assertEqual(self.source.uploads, [('a.txt', b'new'), ('b.txt', b'second')])
 
     def test_output_limits_symlinks_and_empty(self):
         export = self.export()
-        self.assertEqual(self.store.export_output(self.source, export)['files'], [])
+        self.assertEqual(self.store.export_output(lambda: self.source, export)['files'], [])
         self.run = str(uuid.uuid4())
         export = self.export()
         path = self.outbox()
         os.symlink('/etc/passwd', Path(self.temp.name) / (path + '.link'))
         with self.assertRaises(ValueError):
-            self.store.export_output(self.source, export)
+            self.store.export_output(lambda: self.source, export)
         (Path(self.temp.name) / (path + '.link')).unlink()
         export['limits']['max_output_bytes'] = 1
         with self.assertRaises(ValueError):
-            self.store.export_output(self.source, export)
+            self.store.export_output(lambda: self.source, export)
         export['limits']['max_output_bytes'] = 100
         export['limits']['max_output_files'] = 1
         self.outbox('extra.txt')
         with self.assertRaises(ValueError):
-            self.store.export_output(self.source, export)
+            self.store.export_output(lambda: self.source, export)
         self.assertEqual(self.source.uploads, [])
 
     def test_http_hooks_round_trip_and_identity(self):
         source = self.source
         uploads = []
+        requests = []
         class Handler(BaseHTTPRequestHandler):
             def log_message(self, *_args):
                 pass
@@ -317,6 +318,12 @@ store.seal(json.loads(sys.argv[3]))
             def do_POST(self):
                 self.assert_auth()
                 raw = self.rfile.read(int(self.headers['Content-Length']))
+                requests.append(raw)
+                if len(requests) == 1:
+                    self.send_response(429)
+                    self.send_header('Retry-After', '0')
+                    self.end_headers()
+                    return
                 message = BytesParser(policy=default).parsebytes(
                     ('Content-Type: ' + self.headers['Content-Type'] + '\r\n\r\n').encode() + raw)
                 parts = list(message.iter_parts())
@@ -342,6 +349,8 @@ store.seal(json.loads(sys.argv[3]))
         self.assertEqual(exported.returncode, 0, exported.stderr)
         output = json.loads(exported.stdout)
         self.assertEqual(output['files'][0]['file_id'], FILE)
+        self.assertEqual(len(requests), 2)
+        self.assertEqual(requests[0], requests[1])
         self.assertEqual(uploads, [(ID.encode(), 'тест".txt', b'abc')])
         env['MM_EXPECTED_BOT_ID'] = 'c' * 26
         rejected = run('prepare-input')
