@@ -30,8 +30,8 @@ github.com/oapi-codegen/nullable v1.1.0 h1:eAh8JVc5430VtYVnq00Hrbpag9PFRGWLjxR1/
 github.com/oapi-codegen/nullable v1.1.0/go.mod h1:KUZ3vUzkmEKY90ksAmit2+5juDIhIZhfDl+0PwOQlFY=
 github.com/oapi-codegen/runtime v1.7.0 h1:t7358VYPvNbWJ9gdAkIK/smVeHpBf6yp8VTsaZsb/7k=
 github.com/oapi-codegen/runtime v1.7.0/go.mod h1:GwV7hC2hviaMzj+ITfHVRESK5J2W/GefVwIND/bMGvU=
-github.com/orpheus-agents/orpheus v0.18.0 h1:Hyk5oMovDzxRtSng5/iCR7ccnSP23MS2L8bD06h5gGU=
-github.com/orpheus-agents/orpheus v0.18.0/go.mod h1:Y5YxI5unckQhi0UEQ2gXADmOPGc/25Cvl3TSTRwng10=
+github.com/orpheus-agents/orpheus v0.21.0 h1:ZqpoGt+yLtz56U6i+PPpcOulcuDCNEFH3qmzQlf9Xu8=
+github.com/orpheus-agents/orpheus v0.21.0/go.mod h1:Y5YxI5unckQhi0UEQ2gXADmOPGc/25Cvl3TSTRwng10=
 github.com/pmezard/go-difflib v1.0.0 h1:4DBwDE0NGyQoBHbLQYPwSUPoCMWR5BEzIk/f1lZbAQM=
 github.com/pmezard/go-difflib v1.0.0/go.mod h1:iKH77koFhYxTK1pcRnkKkqfTogsbg7gZNVY4sRDYZ/4=
 github.com/prometheus/client_golang v1.24.1 h1:JnJkREXzWxUdCuPFpIWZiPispT9xVV59uiuyR2bPlnU=
