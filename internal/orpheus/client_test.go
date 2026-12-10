@@ -306,7 +306,11 @@ func TestSnapshotPreservesHistoryOrder(t *testing.T) {
 			// The core history endpoint orders injected and turn input messages.
 			last := map[string]any{"id": uuid.NewString(), "run_id": rid, "role": "user", "text": "second", "external_key": key.MessageKey(envelope.Anchor), "metadata": envelope, "registered_sequence": "2", "position": map[string]int{"run_number": 1, "item_index": 1}}
 			first := map[string]any{"id": uuid.NewString(), "run_id": rid, "role": "user", "text": "first", "registered_sequence": "1"}
-			_ = json.NewEncoder(w).Encode(map[string]any{"items": []any{map[string]any{"type": "message", "message": first}, map[string]any{"type": "message", "message": last}}, "event_cursor": "2"})
+			_ = json.NewEncoder(w).Encode(map[string]any{"items": []any{
+				map[string]any{"type": "message", "sort_key": "a", "message": first},
+				map[string]any{"type": "compaction", "sort_key": "b", "compaction": map[string]any{"id": uuid.NewString(), "session_id": sid, "run_id": rid, "position": map[string]int{"run_number": 1, "item_index": 0}, "registered_sequence": "3", "created_at": time.Now()}},
+				map[string]any{"type": "message", "sort_key": "c", "message": last},
+			}, "event_cursor": "3"})
 		default:
 			w.WriteHeader(http.StatusNotFound)
 		}
