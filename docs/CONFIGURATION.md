@@ -332,14 +332,13 @@ with the broker. Set `delivery = "broker"`, add `broker = { auth = "bearer" }`
 and supply the bot token to the broker. The connector still needs its own
 direct access to the bot.
 
-Broker credential names are reserved. Before reusing a source name that
-file hooks or agents receive through `env_from`, stop submissions using that
-reference. Let queued and active runs finish, including their final hooks.
-Remove the source from `HARNESS_ENV_ALLOWLIST` on the API and worker, workflow
-`env_from` lists and direct services before enabling broker delivery.
-Sessions with a stored `env_from` reference need a new session revision.
+Broker credential names are reserved. [Drain affected workflows](#reload-and-operation)
+before moving a source to the broker. Remove it from `HARNESS_ENV_ALLOWLIST`
+on the API and worker, workflow `env_from` lists and direct services.
+Increment `revision` if an agent session still references the old source.
 
-If the source token has a different name, use `credentials.key = { env = "BOT_KEY", as = "MATTERMOST_BOT_TOKEN" }`.
+To keep an existing source name, use
+`credentials.key = { env = "BOT_KEY", as = "MATTERMOST_BOT_TOKEN" }`.
 
 The `files` mapping has these defaults:
 
@@ -375,6 +374,14 @@ configuration intact. Process ENV settings and credentials should be changed
 through a restart. Adding a connection or changing its URL/token reference also
 requires a restart; workflow policy changes on existing connections reload in place. Mount the directory when using containers so that atomic file
 replacement is visible inside the container.
+
+Before changing file services, credentials or delivery modes, set
+`draining: true` on affected workflows and reload. Keep the old service
+definitions, credentials, worker variables and allowlist entries available
+until all queued and active runs finish their final hooks and delivery.
+This includes runs that still reference a worker token through `env_from`,
+even for direct delivery. Apply the new configuration, then clear `draining`
+and reload to resume submissions.
 
 Before removing a workflow, set `draining: true` and wait for delivery to finish.
 Removing it stops admission and cancels active work. During `finalizing`, the
