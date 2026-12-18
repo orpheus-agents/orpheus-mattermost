@@ -18,7 +18,6 @@ import (
 	"github.com/orpheus-agents/orpheus-mattermost/internal/attachments"
 	"github.com/orpheus-agents/orpheus-mattermost/internal/config"
 	"github.com/orpheus-agents/orpheus-mattermost/internal/mattermost"
-	"github.com/yuin/goldmark"
 	"github.com/yuin/goldmark/ast"
 	"github.com/yuin/goldmark/text"
 )
@@ -26,7 +25,7 @@ import (
 // Mention parses Markdown first; code and escaped @ cannot become triggers.
 func Mention(body string, names []string) bool {
 	source := []byte(body)
-	root := goldmark.DefaultParser().Parse(text.NewReader(source))
+	root := proseMarkdown.Parser().Parse(text.NewReader(source))
 	found := false
 	_ = ast.Walk(root, func(n ast.Node, entering bool) (ast.WalkStatus, error) {
 		if !entering {
@@ -75,7 +74,8 @@ func Mention(body string, names []string) bool {
 					valid = valid && slashes%2 == 0
 				}
 				if end < len(s) {
-					next, _ := utf8.DecodeRuneInString(s[end:])
+					// Periods can end a sentence or separate parts of a username.
+					next, _ := utf8.DecodeRuneInString(strings.TrimLeft(s[end:], "."))
 					valid = valid && !unicode.IsLetter(next) && !unicode.IsDigit(next) && next != '_' && next != '-'
 				}
 				if valid {

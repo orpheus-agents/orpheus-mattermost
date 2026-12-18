@@ -225,6 +225,12 @@ trigger_name_regex: 'orpheus-[0-9]+'
 matches the expression. Either rule or an ordinary `@username` mention is
 enough. One post is accepted once even if several rules match.
 
+Mention the bot by its full username, including periods, hyphens and underscores.
+For a bot named `orpheus_helper`, `@orpheus_helper. Please review` starts a task.
+`@orpheus_helper.team` addresses a different account. The connector ignores mentions
+inside bare URLs and Markdown link destinations. It accepts mentions in link
+labels and in the text beside a link.
+
 A name must start the first line of an opening Markdown paragraph. Use plain
 text for the name, with optional leading spaces. The name must end at the end
 of the line or before whitespace or `,`, `:`, `!`, `?` or `…`. A period or a
