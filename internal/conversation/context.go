@@ -18,14 +18,21 @@ import (
 	"github.com/orpheus-agents/orpheus-mattermost/internal/attachments"
 	"github.com/orpheus-agents/orpheus-mattermost/internal/config"
 	"github.com/orpheus-agents/orpheus-mattermost/internal/mattermost"
+	"github.com/yuin/goldmark"
 	"github.com/yuin/goldmark/ast"
+	"github.com/yuin/goldmark/extension"
 	"github.com/yuin/goldmark/text"
 )
+
+// Accept intranet hosts too, but leave emphasis delimiters to Markdown.
+var mentionMarkdown = goldmark.New(goldmark.WithExtensions(extension.NewLinkify(
+	extension.WithLinkifyURLRegexp(regexp.MustCompile(`^(?:https?|ftp)://[\p{L}\p{N}][^\s\p{Z}<>\[\]"'*]*`)),
+)))
 
 // Mention parses Markdown first; code and escaped @ cannot become triggers.
 func Mention(body string, names []string) bool {
 	source := []byte(body)
-	root := proseMarkdown.Parser().Parse(text.NewReader(source))
+	root := mentionMarkdown.Parser().Parse(text.NewReader(source))
 	found := false
 	_ = ast.Walk(root, func(n ast.Node, entering bool) (ast.WalkStatus, error) {
 		if !entering {
