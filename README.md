@@ -105,7 +105,12 @@ Set `MM_TEST_URL`, `MM_TEST_BOT_ID`, `MM_TEST_CHANNEL_ID`, and
 `dev-test-group`; the test creates and deletes its own posts and uploads.
 For the agent scenario, also provide `ORPHEUS_TEST_URL`, `ORPHEUS_API_KEY`, and
 `AGENTBOX_API_KEY`, with an Orpheus profile named `live` and an AgentBox template
-named `codex` that runs the image-capable agent. This test creates disposable sessions and uses
+named `codex` that runs the image-capable agent. On the test Orpheus instance,
+configure the [`mattermost` file service](docs/CONFIGURATION.md#attachments-and-links)
+with the endpoint from `MM_TEST_URL`. It must provide `MATTERMOST_URL` and
+`MATTERMOST_BOT_TOKEN` for the bot identified by `MM_TEST_BOT_ID`.
+
+This test creates disposable sessions and uses
 the same embedded hooks as production, without installing a connector binary.
 
 With `AGENTBOX_API_KEY`, `TestLiveSandboxFileHooks` also checks file preparation,

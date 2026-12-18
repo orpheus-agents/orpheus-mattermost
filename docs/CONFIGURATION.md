@@ -308,9 +308,9 @@ To let it call Mattermost as well, add `mattermost` to `services`. For
 multiple bots, configure one service per bot and select the matching code.
 Changing the file service starts a new session on the next request.
 
-Example Orpheus service for direct delivery. Set the token on the worker.
-For broker delivery, use `delivery = "broker"` and
-`broker = { auth = "bearer" }` with the token on the broker.
+For direct delivery, set the token on the worker. On Orpheus v0.18.0
+through v0.21.x, omit the `id` line. On v0.22.0 and later, assign a
+unique UUID to each service.
 
 ```toml
 [services.mattermost]
@@ -323,8 +323,10 @@ credentials.key = { env = "MATTERMOST_BOT_TOKEN" }
 environment.MATTERMOST_URL = { from = "endpoint" }
 ```
 
-Use a unique UUID for each service. If the source token has a different
-name, use `credentials.key = { env = "BOT_KEY", as = "MATTERMOST_BOT_TOKEN" }`.
+For broker delivery (Orpheus v0.22.0 or later), set `delivery = "broker"`,
+add `broker = { auth = "bearer" }` and supply the token to the broker.
+
+If the source token has a different name, use `credentials.key = { env = "BOT_KEY", as = "MATTERMOST_BOT_TOKEN" }`.
 
 The `files` mapping has these defaults:
 
