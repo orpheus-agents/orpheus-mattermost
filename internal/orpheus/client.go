@@ -337,12 +337,12 @@ func (c *Client) Snapshot(ctx context.Context, key conversation.Key) (conversati
 	return conversation.Snapshot{Sessions: sessions}, nil
 }
 
-func (c *Client) env(w config.Workflow, e conversation.Envelope) (map[string]string, error) {
+func hookEnvironment(e conversation.Envelope) (map[string]string, error) {
 	b, err := json.Marshal(e.Request)
 	if err != nil {
 		return nil, err
 	}
-	env := map[string]string{"MM_INPUT_MANIFEST": string(b), "MM_BASE_URL": w.Mattermost.BaseURL, "MM_CHANNEL_ID": e.Channel, "MM_ROOT_POST_ID": e.Root, "MM_SOURCE_ID": e.Source, "MM_EXPECTED_BOT_ID": e.Request.BotID, "MM_TOKEN_ENV": w.Mattermost.TokenEnv}
+	env := map[string]string{"MM_INPUT_MANIFEST": string(b), "MM_CHANNEL_ID": e.Channel, "MM_ROOT_POST_ID": e.Root, "MM_SOURCE_ID": e.Source, "MM_EXPECTED_BOT_ID": e.Request.BotID}
 	size := 0
 	for k, v := range env {
 		size += len(k) + len(v) + 2
@@ -378,11 +378,11 @@ func (c *Client) Submit(ctx context.Context, w config.Workflow, e conversation.E
 		return conversation.Accepted{}, err
 	}
 	fingerprint := "mm-v1:" + attachments.Hash(fingerprintInput)
-	env, err := c.env(w, e)
+	env, err := hookEnvironment(e)
 	if err != nil {
 		return conversation.Accepted{}, err
 	}
-	envFrom := []string{w.Mattermost.TokenEnv}
+	fileServices := []string{w.Files.Service}
 	var request any
 	var sessionBody api.CreateSession
 	var runBody api.CreateRun
@@ -397,7 +397,7 @@ func (c *Client) Submit(ctx context.Context, w config.Workflow, e conversation.E
 	case sessionID != "":
 		operation = "run"
 		key = e.Key().Operation(e.Anchor, "run", sessionID, predecessor)
-		runBody = api.CreateRun{Messages: input, Env: &env, EnvFrom: &envFrom, InputFingerprint: &fingerprint}
+		runBody = api.CreateRun{Messages: input, Env: &env, Services: &fileServices, InputFingerprint: &fingerprint}
 		request = runBody
 	default:
 		operation = "session"
@@ -410,7 +410,7 @@ func (c *Client) Submit(ctx context.Context, w config.Workflow, e conversation.E
 		}
 		namespace := e.Key().Namespace()
 		externalKey := e.Key().External()
-		sessionBody = api.CreateSession{AllowMultipleRuns: new(true), Messages: input, Namespace: &namespace, ExternalKey: &externalKey, Configuration: conf, Env: &env, EnvFrom: &envFrom, InputFingerprint: &fingerprint}
+		sessionBody = api.CreateSession{AllowMultipleRuns: new(true), Messages: input, Namespace: &namespace, ExternalKey: &externalKey, Configuration: conf, Env: &env, Services: &fileServices, InputFingerprint: &fingerprint}
 		request = sessionBody
 		key = e.Key().Operation(e.Anchor, "session", e.Key().External(), predecessor)
 	}

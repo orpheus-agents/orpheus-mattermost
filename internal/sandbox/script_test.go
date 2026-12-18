@@ -24,7 +24,7 @@ func TestEmbeddedHooksAndGoContract(t *testing.T) {
 	const fileID = "bbbbbbbbbbbbbbbbbbbbbbbbbb"
 	dir := t.TempDir()
 	run, session := uuid.NewString(), uuid.NewString()
-	req := attachments.Request{Schema: 1, BotID: id, SourceID: "chat", ChannelID: id, RootID: id, AnchorID: id, Limits: config.Files{MaxPerPost: 5, MaxFileBytes: 100, MaxImageBytes: 100, MaxBatchBytes: 100, MaxOutputFiles: 5, MaxOutputBytes: 100}, Files: []attachments.InputFile{{PostID: id, FileID: fileID, ChannelID: id, Origin: "thread", Name: "<тест>.png", Path: attachments.InputPath(fileID, "<тест>.png"), MIME: "image/png", Size: 3}}}
+	req := attachments.Request{Schema: 1, BotID: id, SourceID: "chat", ChannelID: id, RootID: id, AnchorID: id, Limits: config.FileLimits{MaxPerPost: 5, MaxFileBytes: 100, MaxImageBytes: 100, MaxBatchBytes: 100, MaxOutputFiles: 5, MaxOutputBytes: 100}, Files: []attachments.InputFile{{PostID: id, FileID: fileID, ChannelID: id, Origin: "thread", Name: "<тест>.png", Path: attachments.InputPath(fileID, "<тест>.png"), MIME: "image/png", Size: 3}}}
 	uploads := 0
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer test" {
@@ -64,7 +64,7 @@ func TestEmbeddedHooksAndGoContract(t *testing.T) {
 	}))
 	defer server.Close()
 	raw, _ := json.Marshal(req)
-	for key, value := range map[string]string{"ORPHEUS_WORKSPACE_PATH": dir, "ORPHEUS_RUN_ID": run, "ORPHEUS_SESSION_ID": session, "MM_INPUT_MANIFEST": string(raw), "MM_BASE_URL": server.URL, "MM_TOKEN_ENV": "MM_TEST_TOKEN", "MM_TEST_TOKEN": "test", "MM_EXPECTED_BOT_ID": id, "MM_SOURCE_ID": "chat", "MM_CHANNEL_ID": id} {
+	for key, value := range map[string]string{"ORPHEUS_WORKSPACE_PATH": dir, "ORPHEUS_RUN_ID": run, "ORPHEUS_SESSION_ID": session, "MM_INPUT_MANIFEST": string(raw), "MATTERMOST_URL": server.URL, "MATTERMOST_BOT_TOKEN": "test", "MM_EXPECTED_BOT_ID": id, "MM_SOURCE_ID": "chat", "MM_CHANNEL_ID": id} {
 		t.Setenv(key, value)
 	}
 	hook := func(script string) []byte {

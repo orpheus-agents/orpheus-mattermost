@@ -579,7 +579,7 @@ class Mattermost:
 
 def connect_mattermost(bot_id):
     with step('mattermost_configuration'):
-        source = Mattermost(os.environ['MM_BASE_URL'], os.environ[os.environ['MM_TOKEN_ENV']])
+        source = Mattermost(os.environ['MATTERMOST_URL'], os.environ['MATTERMOST_BOT_TOKEN'])
     with step('bot_verification'):
         bot = json.loads(source.request('users/me'))
         require(bot['id'] == bot_id, 'mattermost bot identity mismatch')

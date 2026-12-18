@@ -6,6 +6,7 @@ at `.orpheus/mattermost/code/<sha256>.py`. `after_run` verifies the installed by
 SDK clarification import bootstraps its matching script with `python3 -I -c`,
 leaving stdin available for file records. Different script versions coexist.
 There is no connector-specific template installation or runtime package download.
+The [file service](CONFIGURATION.md#attachments-and-links) supplies the bot URL and token on every run.
 The full hook body counts toward the Orpheus API request size limit.
 
 Failed hooks write their stage and a safe reason to stderr, visible in Orpheus

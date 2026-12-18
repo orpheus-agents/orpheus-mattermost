@@ -11,7 +11,7 @@ import (
 
 type Export struct {
 	SourceID, BotID, ChannelID, SessionID, RunID string
-	Limits                                       config.Files
+	Limits                                       config.FileLimits
 }
 
 func (o Output) Validate(e Export) error {

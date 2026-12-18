@@ -19,6 +19,21 @@ func TestWorkflowServices(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if initial.Workflows[0].Files.Service != "mattermost" {
+		t.Fatal("missing default file service")
+	}
+	explicit, err := loadServices("files: {service: mattermost}")
+	if err != nil || explicit.Workflows[0].EffectiveRevision != initial.Workflows[0].EffectiveRevision {
+		t.Fatal("explicit default changed revision", err)
+	}
+	custom, err := loadServices("files: {service: chat-files, max_per_post: 7}")
+	if err != nil || custom.Workflows[0].Files.Service != "chat-files" || custom.Workflows[0].Files.MaxPerPost != 7 || len(custom.Workflows[0].Services) != 0 {
+		t.Fatal("custom file service and limits must be independent of agent access", err)
+	}
+	changed, err := loadServices("files: {service: chat-files}")
+	if err != nil || changed.Workflows[0].EffectiveRevision == initial.Workflows[0].EffectiveRevision {
+		t.Fatal("changing file service must rotate workflow revision", err)
+	}
 	empty, err := loadServices("services: []")
 	if err != nil || empty.Workflows[0].EffectiveRevision != initial.Workflows[0].EffectiveRevision {
 		t.Fatal("empty services changed the legacy revision", err)
@@ -44,6 +59,8 @@ func TestWorkflowServices(t *testing.T) {
 		t.Fatal("repeat validation changed the revision", err)
 	}
 	for _, setting := range []string{
+		"files: {service: Uppercase}",
+		"files: {service: [private-token]}",
 		"services: [gitlab, gitlab]",
 		"services: ['']",
 		"services: [Uppercase]",

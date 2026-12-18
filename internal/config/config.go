@@ -36,6 +36,10 @@ type Endpoint struct {
 	TokenEnv string `yaml:"token_env"`
 }
 type Files struct {
+	Service    string `yaml:"service" json:"service"`
+	FileLimits `yaml:",inline"`
+}
+type FileLimits struct {
 	MaxPerPost     int   `yaml:"max_per_post" json:"max_per_post"`
 	MaxFileBytes   int64 `yaml:"max_file_bytes" json:"max_file_bytes"`
 	MaxImageBytes  int64 `yaml:"max_image_bytes" json:"max_image_bytes"`
@@ -376,6 +380,12 @@ func (c *Config) validate() error {
 		}
 		if (w.MessageBatchWindow != 0 && w.MessageBatchWindow.Value() < time.Millisecond) || w.PollInterval.Value() < time.Second || w.FullReconcileInterval < w.PollInterval || w.MaxConcurrentRuns < 1 || w.RunTimeoutSeconds < 1 || w.HookTimeoutSeconds < 1 || w.MaxSessionTokens < 1 || w.MaxPostChars < 64 || w.MaxPostChars > 16383 || w.InitialContextTokens < 64 {
 			return fmt.Errorf("workflow %s: invalid limits", w.ID)
+		}
+		if w.Files.Service == "" {
+			w.Files.Service = "mattermost"
+		}
+		if !servicePattern.MatchString(w.Files.Service) {
+			return fmt.Errorf("workflow %s: files.service must be a valid service code", w.ID)
 		}
 		if w.Files.MaxPerPost == 0 {
 			w.Files.MaxPerPost = 5

@@ -24,12 +24,12 @@ const diagnosticSecret = "private-token-and-response-contents"
 func diagnosticEnv(t *testing.T, dir, baseURL string) string {
 	t.Helper()
 	run := uuid.NewString()
-	req := attachments.Request{Schema: 1, BotID: diagnosticID, SourceID: "chat", ChannelID: diagnosticID, RootID: diagnosticID, AnchorID: diagnosticID, Limits: config.Files{MaxPerPost: 10, MaxFileBytes: 100, MaxImageBytes: 100, MaxBatchBytes: 100, MaxOutputFiles: 10, MaxOutputBytes: 100}}
+	req := attachments.Request{Schema: 1, BotID: diagnosticID, SourceID: "chat", ChannelID: diagnosticID, RootID: diagnosticID, AnchorID: diagnosticID, Limits: config.FileLimits{MaxPerPost: 10, MaxFileBytes: 100, MaxImageBytes: 100, MaxBatchBytes: 100, MaxOutputFiles: 10, MaxOutputBytes: 100}}
 	raw, err := json.Marshal(req)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for key, value := range map[string]string{"ORPHEUS_WORKSPACE_PATH": dir, "ORPHEUS_RUN_ID": run, "ORPHEUS_SESSION_ID": uuid.NewString(), "MM_INPUT_MANIFEST": string(raw), "MM_BASE_URL": baseURL, "MM_TOKEN_ENV": "MM_TEST_TOKEN", "MM_TEST_TOKEN": diagnosticSecret, "MM_EXPECTED_BOT_ID": diagnosticID, "MM_SOURCE_ID": "chat", "MM_CHANNEL_ID": diagnosticID} {
+	for key, value := range map[string]string{"ORPHEUS_WORKSPACE_PATH": dir, "ORPHEUS_RUN_ID": run, "ORPHEUS_SESSION_ID": uuid.NewString(), "MM_INPUT_MANIFEST": string(raw), "MATTERMOST_URL": baseURL, "MATTERMOST_BOT_TOKEN": diagnosticSecret, "MM_EXPECTED_BOT_ID": diagnosticID, "MM_SOURCE_ID": "chat", "MM_CHANNEL_ID": diagnosticID} {
 		t.Setenv(key, value)
 	}
 	return run
@@ -53,7 +53,7 @@ func diagnosticFailure(t *testing.T, script string, expected ...string) {
 			t.Errorf("missing %q in %q", part, text)
 		}
 	}
-	for _, forbidden := range []string{diagnosticSecret, "Traceback", os.Getenv("ORPHEUS_WORKSPACE_PATH"), os.Getenv("MM_BASE_URL")} {
+	for _, forbidden := range []string{diagnosticSecret, "Traceback", os.Getenv("ORPHEUS_WORKSPACE_PATH"), os.Getenv("MATTERMOST_URL")} {
 		if forbidden != "" && strings.Contains(text, forbidden) {
 			t.Errorf("diagnostic exposed private data: %q", text)
 		}
@@ -107,7 +107,9 @@ func TestEmbeddedBeforeRunDiagnostics(t *testing.T) {
 	})
 	t.Run("missing_token", func(t *testing.T) {
 		diagnosticEnv(t, t.TempDir(), "https://example.invalid/"+diagnosticSecret)
-		t.Setenv("MM_TOKEN_ENV", diagnosticSecret)
+		if err := os.Unsetenv("MATTERMOST_BOT_TOKEN"); err != nil {
+			t.Fatal(err)
+		}
 		diagnosticFailure(t, sandbox.BeforeRun(), "stage=mattermost_configuration", "KeyError")
 	})
 	t.Run("script_symlink", func(t *testing.T) {

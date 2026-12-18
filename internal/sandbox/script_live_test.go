@@ -82,8 +82,8 @@ func TestLiveSandboxFileHooks(t *testing.T) {
 		}
 	})
 	session := conversation.Session{ID: uuid.NewString(), SandboxID: remote.ID, Workspace: workspace}
-	req := attachments.Request{Schema: 1, BotID: bot.ID, SourceID: "live-python", ChannelID: channel.ID, RootID: root.ID, AnchorID: root.ID, Limits: config.Files{MaxPerPost: 5, MaxFileBytes: 1 << 20, MaxImageBytes: 1 << 20, MaxBatchBytes: 1 << 20, MaxOutputFiles: 5, MaxOutputBytes: 1 << 20}, Files: []attachments.InputFile{{PostID: root.ID, FileID: upload.ID, ChannelID: channel.ID, Name: upload.Name, Path: attachments.InputPath(upload.ID, upload.Name), Size: upload.Size, MIME: upload.MIME, Origin: "thread"}}}
-	env := map[string]string{"ORPHEUS_WORKSPACE_PATH": workspace, "ORPHEUS_RUN_ID": run.ID, "ORPHEUS_SESSION_ID": session.ID, "MM_BASE_URL": os.Getenv("MM_TEST_URL"), "MM_TOKEN_ENV": "MATTERMOST_BOT_TOKEN", "MATTERMOST_BOT_TOKEN": os.Getenv("MATTERMOST_BOT_TOKEN"), "MM_EXPECTED_BOT_ID": bot.ID, "MM_SOURCE_ID": req.SourceID, "MM_CHANNEL_ID": channel.ID}
+	req := attachments.Request{Schema: 1, BotID: bot.ID, SourceID: "live-python", ChannelID: channel.ID, RootID: root.ID, AnchorID: root.ID, Limits: config.FileLimits{MaxPerPost: 5, MaxFileBytes: 1 << 20, MaxImageBytes: 1 << 20, MaxBatchBytes: 1 << 20, MaxOutputFiles: 5, MaxOutputBytes: 1 << 20}, Files: []attachments.InputFile{{PostID: root.ID, FileID: upload.ID, ChannelID: channel.ID, Name: upload.Name, Path: attachments.InputPath(upload.ID, upload.Name), Size: upload.Size, MIME: upload.MIME, Origin: "thread"}}}
+	env := map[string]string{"ORPHEUS_WORKSPACE_PATH": workspace, "ORPHEUS_RUN_ID": run.ID, "ORPHEUS_SESSION_ID": session.ID, "MATTERMOST_URL": os.Getenv("MM_TEST_URL"), "MATTERMOST_BOT_TOKEN": os.Getenv("MATTERMOST_BOT_TOKEN"), "MM_EXPECTED_BOT_ID": bot.ID, "MM_SOURCE_ID": req.SourceID, "MM_CHANNEL_ID": channel.ID}
 	hook := func(script string) []byte {
 		t.Helper()
 		raw, _ := json.Marshal(req)

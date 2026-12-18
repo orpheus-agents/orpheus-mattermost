@@ -337,8 +337,8 @@ store.seal(json.loads(sys.argv[3]))
         self.addCleanup(server.server_close)
         self.addCleanup(server.shutdown)
         env = dict(os.environ, ORPHEUS_WORKSPACE_PATH=self.temp.name, MM_INPUT_MANIFEST=json.dumps(self.req),
-                   MM_BASE_URL=f'http://127.0.0.1:{server.server_port}', MM_TOKEN_ENV='MM_TEST_TOKEN',
-                   MM_TEST_TOKEN='test-secret', MM_EXPECTED_BOT_ID=ID, MM_SOURCE_ID='chat', MM_CHANNEL_ID=ID,
+                   MATTERMOST_URL=f'http://127.0.0.1:{server.server_port}',
+                   MATTERMOST_BOT_TOKEN='test-secret', MM_EXPECTED_BOT_ID=ID, MM_SOURCE_ID='chat', MM_CHANNEL_ID=ID,
                    ORPHEUS_RUN_ID=self.run, ORPHEUS_SESSION_ID=str(uuid.uuid4()))
         def run(command):
             return subprocess.run([sys.executable, '-I', f.__file__, command], env=env, capture_output=True, timeout=5)

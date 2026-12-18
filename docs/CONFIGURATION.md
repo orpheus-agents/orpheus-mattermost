@@ -25,10 +25,8 @@ workflow IDs, and overlapping routes are errors.
 | `MAX_PARALLEL_THREADS` | `8` | Concurrent thread reconciliations per connection, 1–128 |
 
 API URLs must be absolute HTTP(S) URLs without credentials, query, or fragment.
-Credential-bearing requests do not follow redirects. Helpers receive the
-Mattermost token via Orpheus `env_from`. Allow its variable name on API and worker
-through a service or `HARNESS_ENV_ALLOWLIST`. Helpers do not receive the Orpheus
-or AgentBox API key.
+Credential-bearing requests do not follow redirects. File hooks use the Orpheus service
+selected by [`files.service`](#attachments-and-links).
 
 Files are loaded in filename order from `WORKFLOWS_DIR`, without recursion.
 Hidden files, editor backups, and non-Markdown files are ignored. At least one
@@ -46,7 +44,7 @@ mattermost:
 ```
 
 `token_env` names a secret in process ENV; it never contains the token itself.
-Provide the same secret reference in the Orpheus worker for hook `env_from`.
+The connector uses this token for its own requests to Mattermost.
 The bot ID and username come from `/users/me`. Source identity is derived from
 the normalized URL and bot ID; changing a token for the same bot preserves it.
 
@@ -269,16 +267,9 @@ already gone.
 
 `services` contains unique codes from the Orpheus service catalog. Unknown codes
 reject session creation. `env_from` can add individual ENV names. Configure the
-same catalog and `HARNESS_ENV_ALLOWLIST` on Orpheus API and worker. Service ENV
-names automatically join that allowlist. Values belong on the Orpheus worker.
-Changing either selection rotates the session. Reordering it does not. If a
-service definition changes under the same code, increment `revision` explicitly.
-The Mattermost token reference remains run-scoped for file hooks unless selected
-for the agent through a service or `env_from`.
-
-```yaml
-services: [gitlab]
-```
+same catalog and `HARNESS_ENV_ALLOWLIST` on Orpheus API and worker. Only
+direct service credentials join the allowlist. Changing either selection
+rotates the session. Reordering it does not.
 
 After correcting an unknown profile, template or service, increase `revision`
 and reload workflows. Rejected input is retried under the new effective revision
@@ -301,10 +292,45 @@ session on the next request. See [session continuation](CONTINUATION.md).
 
 ## Attachments and links
 
+Set `files.service` to the Orpheus service code for the workflow's bot.
+The connector selects this service for the first run and each subsequent
+run. The file hooks read `MATTERMOST_URL` and `MATTERMOST_BOT_TOKEN`.
+The preparation hook checks the bot ID even when there are no attachments.
+
+```yaml
+files:
+  service: mattermost
+services: [gitlab]
+```
+
+Here the agent can use GitLab and exchange files through the workspace.
+To let it call Mattermost as well, add `mattermost` to `services`. For
+multiple bots, configure one service per bot and select the matching code.
+Changing the file service starts a new session on the next request.
+
+Example Orpheus service for direct delivery. Set the token on the worker.
+For broker delivery, use `delivery = "broker"` and
+`broker = { auth = "bearer" }` with the token on the broker.
+
+```toml
+[services.mattermost]
+id = "020e15e8-ee24-4d35-9f06-3d40ddc1debb"
+name = "Mattermost"
+description = "File transfer for the assistant bot"
+delivery = "direct"
+endpoint = "https://chat.example.com"
+credentials.key = { env = "MATTERMOST_BOT_TOKEN" }
+environment.MATTERMOST_URL = { from = "endpoint" }
+```
+
+Use a unique UUID for each service. If the source token has a different
+name, use `credentials.key = { env = "BOT_KEY", as = "MATTERMOST_BOT_TOKEN" }`.
+
 The `files` mapping has these defaults:
 
 | Field | Default |
 | --- | --- |
+| `service` | `mattermost` |
 | `max_per_post` | `5` |
 | `max_file_bytes` | `10485760` |
 | `max_image_bytes` | `20971520` |
