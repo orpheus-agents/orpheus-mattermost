@@ -323,8 +323,14 @@ credentials.key = { env = "MATTERMOST_BOT_TOKEN" }
 environment.MATTERMOST_URL = { from = "endpoint" }
 ```
 
-For broker delivery (Orpheus v0.22.0 or later), set `delivery = "broker"`,
-add `broker = { auth = "bearer" }` and supply the token to the broker.
+For broker delivery (Orpheus v0.22.0 or later), first
+[configure the HTTP broker](https://orpheus-agents.github.io/en/configuration/secrets.html#broker).
+The worker needs an HTTPS `BROKER_PUBLIC_URL` and shares `BROKER_SIGNING_KEY`
+with the broker. Set `delivery = "broker"`, add `broker = { auth = "bearer" }`
+and supply the bot token to the broker. The connector still needs its own
+direct access to the bot. Remove the token source from `HARNESS_ENV_ALLOWLIST`
+on the API and worker and from any workflow `env_from`. Direct services cannot
+use the same source name.
 
 If the source token has a different name, use `credentials.key = { env = "BOT_KEY", as = "MATTERMOST_BOT_TOKEN" }`.
 
