@@ -131,7 +131,7 @@ func TestPrepareLogsEmbeddedDiagnosticForEveryProcessExitPoint(t *testing.T) {
 			logger := slog.New(slog.NewJSONHandler(&output, nil))
 			access := &Access{SDK: client, Runs: &runs{status: "running"}, Logger: logger}
 			session := conversation.Session{ID: "session", SandboxID: "box", Workspace: "/home/user/workspace"}
-			request := attachments.Request{Schema: 1, SourceID: "chat", ChannelID: id, RootID: id, AnchorID: id, Limits: config.Files{MaxPerPost: 10, MaxFileBytes: 100, MaxImageBytes: 100, MaxBatchBytes: 100}}
+			request := attachments.Request{Schema: 1, SourceID: "chat", ChannelID: id, RootID: id, AnchorID: id, Limits: config.FileLimits{MaxPerPost: 10, MaxFileBytes: 100, MaxImageBytes: 100, MaxBatchBytes: 100}}
 			err = access.Prepare(t.Context(), session, conversation.Run{ID: "run", Status: "running"}, config.Workflow{ID: "common", HookTimeoutSeconds: 120}, request)
 			if err == nil {
 				t.Fatal("failed import succeeded")

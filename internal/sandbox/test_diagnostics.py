@@ -34,8 +34,8 @@ class DiagnosticsTest(unittest.TestCase):
         self.run = str(uuid.uuid4())
         self.env = dict(ORPHEUS_WORKSPACE_PATH=self.temp.name, ORPHEUS_RUN_ID=self.run,
                         ORPHEUS_SESSION_ID=str(uuid.uuid4()), MM_INPUT_MANIFEST=json.dumps(self.request),
-                        MM_BASE_URL='https://example.invalid/' + SECRET, MM_TOKEN_ENV='MM_TEST_TOKEN',
-                        MM_TEST_TOKEN=SECRET, MM_EXPECTED_BOT_ID=ID, MM_SOURCE_ID='chat', MM_CHANNEL_ID=ID)
+                        MATTERMOST_URL='https://example.invalid/' + SECRET,
+                        MATTERMOST_BOT_TOKEN=SECRET, MM_EXPECTED_BOT_ID=ID, MM_SOURCE_ID='chat', MM_CHANNEL_ID=ID)
 
     def failure(self, command):
         with self.assertRaises(f.HookFailure) as caught:
@@ -185,7 +185,7 @@ class DiagnosticsTest(unittest.TestCase):
             ('input_request', 'MM_INPUT_MANIFEST', SECRET, 'invalid JSON'),
             ('input_request', 'MM_INPUT_MANIFEST', json.dumps(dict(self.request, channel_id=SECRET)),
              'invalid input identity'),
-            ('mattermost_configuration', 'MM_TEST_TOKEN', None, 'KeyError'),
+            ('mattermost_configuration', 'MATTERMOST_BOT_TOKEN', None, 'KeyError'),
             ('bot_verification', 'MM_EXPECTED_BOT_ID', SECRET, 'mattermost bot identity mismatch'),
             ('input_identity', 'MM_SOURCE_ID', SECRET, 'input request identity mismatch'),
             ('run_initialization', 'ORPHEUS_RUN_ID', SECRET, 'invalid run ID'),

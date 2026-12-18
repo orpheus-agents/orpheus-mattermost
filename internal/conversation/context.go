@@ -430,7 +430,7 @@ func (b Builder) buildMessages(ctx context.Context, key Key, channel mattermost.
 			for _, p := range triggers[:count] {
 				e.TriggerIDs = append(e.TriggerIDs, p.ID)
 			}
-			e.Request = attachments.Request{Schema: 1, BotID: b.Bot.ID, SourceID: key.Source, ChannelID: key.Channel, RootID: key.Root, AnchorID: anchor.ID, Limits: b.Workflow.Files, Files: []attachments.InputFile{}}
+			e.Request = attachments.Request{Schema: 1, BotID: b.Bot.ID, SourceID: key.Source, ChannelID: key.Channel, RootID: key.Root, AnchorID: anchor.ID, Limits: b.Workflow.Files.FileLimits, Files: []attachments.InputFile{}}
 			if transferred != nil {
 				e = transferred.envelope
 				e.TagTarget = base.TagTarget

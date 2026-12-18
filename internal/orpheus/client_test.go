@@ -167,8 +167,8 @@ func TestSubmitUsesTypedClientAndStableKey(t *testing.T) {
 	}
 	var body map[string]json.RawMessage
 	_ = json.Unmarshal(bodies[0], &body)
-	if len(body["env_from"]) == 0 || len(body["input_fingerprint"]) == 0 {
-		t.Fatal("run environment or fingerprint missing")
+	if string(body["services"]) != `["mattermost"]` || body["env_from"] != nil || len(body["input_fingerprint"]) == 0 {
+		t.Fatal("unexpected file service, token reference or missing fingerprint")
 	}
 	var submitted struct {
 		Text     string                `json:"text"`
@@ -405,6 +405,7 @@ func TestSubmitSeparatesSessionAndRunEnvironment(t *testing.T) {
 		{},
 		{refs: []string{"WORKER_TOKEN_A", "WORKER_TOKEN_B"}},
 		{services: []string{"gitlab", "redmine"}},
+		{services: []string{"chat-files"}},
 		{refs: []string{"WORKER_TOKEN_A"}, services: []string{"gitlab"}},
 	} {
 		refs, services := selection.refs, selection.services
@@ -423,8 +424,9 @@ func TestSubmitSeparatesSessionAndRunEnvironment(t *testing.T) {
 								Services []string `json:"services"`
 							} `json:"sandbox"`
 						} `json:"configuration"`
-						EnvFrom  []string `json:"env_from"`
-						Services []string `json:"services"`
+						Env      map[string]string `json:"env"`
+						EnvFrom  []string          `json:"env_from"`
+						Services []string          `json:"services"`
 					}
 					if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 						t.Error(err)
@@ -445,15 +447,25 @@ func TestSubmitSeparatesSessionAndRunEnvironment(t *testing.T) {
 					if operation != "session" && body.AllowMultipleRuns != nil {
 						t.Error("session run policy sent with run or message")
 					}
-					if len(body.Services) != 0 {
-						t.Error("session services sent at run or message scope")
+					if body.EnvFrom != nil {
+						t.Error("connector token must not be passed via env_from")
 					}
 					if operation == "message" {
-						if len(body.EnvFrom) != 0 {
-							t.Error("message contains environment references")
+						if body.Services != nil || body.Env != nil {
+							t.Error("active-run message must not override services or environment")
 						}
-					} else if !slices.Equal(body.EnvFrom, []string{"MATTERMOST_BOT_TOKEN"}) {
-						t.Error("run must receive only Mattermost token reference")
+					} else {
+						if !slices.Equal(body.Services, []string{"chat-files"}) {
+							t.Error("only the file service belongs at run scope")
+						}
+						if len(body.Env) != 5 || body.Env["MM_INPUT_MANIFEST"] == "" {
+							t.Error("unexpected hook environment")
+						}
+						for _, name := range []string{"MM_BASE_URL", "MM_TOKEN_ENV", "MATTERMOST_URL", "MATTERMOST_BOT_TOKEN", "BOT_KEY"} {
+							if _, ok := body.Env[name]; ok {
+								t.Errorf("unexpected hook variable %s", name)
+							}
+						}
 					}
 					w.WriteHeader(http.StatusAccepted)
 					_ = json.NewEncoder(w).Encode(map[string]string{"session_id": uuid.NewString(), "run_id": uuid.NewString(), "message_id": uuid.NewString()})
@@ -463,7 +475,7 @@ func TestSubmitSeparatesSessionAndRunEnvironment(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				workflow := config.Workflow{EnvFrom: refs, Services: services, Mattermost: config.Endpoint{TokenEnv: "MATTERMOST_BOT_TOKEN"}}
+				workflow := config.Workflow{EnvFrom: refs, Services: services, Files: config.Files{Service: "chat-files"}, Mattermost: config.Endpoint{BaseURL: "https://chat.example.com", TokenEnv: "BOT_KEY"}}
 				var sessionID, runID string
 				if operation != "session" {
 					sessionID = uuid.NewString()

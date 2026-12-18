@@ -27,7 +27,7 @@ func (s source) Download(context.Context, string, int64) ([]byte, error) { retur
 func TestFetchChecksAssociationAccessAndLimits(t *testing.T) {
 	const id = "aaaaaaaaaaaaaaaaaaaaaaaaaa"
 	const fid = "bbbbbbbbbbbbbbbbbbbbbbbbbb"
-	req := Request{Schema: 1, SourceID: "chat", ChannelID: id, RootID: id, AnchorID: id, Limits: config.Files{MaxPerPost: 5, MaxFileBytes: 100, MaxImageBytes: 100, MaxBatchBytes: 100}}
+	req := Request{Schema: 1, SourceID: "chat", ChannelID: id, RootID: id, AnchorID: id, Limits: config.FileLimits{MaxPerPost: 5, MaxFileBytes: 100, MaxImageBytes: 100, MaxBatchBytes: 100}}
 	file := InputFile{PostID: id, FileID: fid, ChannelID: id, Name: "image.png", Path: InputPath(fid, "image.png")}
 	req.Files = []InputFile{file}
 	if err := req.Validate(); err != nil {

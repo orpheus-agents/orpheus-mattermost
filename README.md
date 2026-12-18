@@ -38,11 +38,9 @@ and anchor post; they do not replace the accepted input snapshot.
 3. Use a Linux AgentBox template with `python3` (3.9 or later). File hooks are
    embedded in the connector and installed automatically; no template rebuild or
    pip dependencies are needed.
-4. Configure the Orpheus profile and service catalog. Include the Mattermost
-   token's ENV name in a service or `HARNESS_ENV_ALLOWLIST` on API and worker,
-   and supply its value to the worker for file hooks. Select tool services in
-   the workflow's `services`, for example `services: [gitlab]`. Optional
-   `env_from` adds individual ENV names. The connector does not need tool values.
+4. Configure an Orpheus profile and a [file service](docs/CONFIGURATION.md#attachments-and-links)
+   for the same bot. The service defaults to `mattermost`. Use the workflow's
+   `services` list for tools the agent can call directly.
 5. Run `make start`; use `make stop` to shut down.
 
 Process settings come from ENV. Mattermost URL and token reference, workflow policy,
@@ -107,7 +105,12 @@ Set `MM_TEST_URL`, `MM_TEST_BOT_ID`, `MM_TEST_CHANNEL_ID`, and
 `dev-test-group`; the test creates and deletes its own posts and uploads.
 For the agent scenario, also provide `ORPHEUS_TEST_URL`, `ORPHEUS_API_KEY`, and
 `AGENTBOX_API_KEY`, with an Orpheus profile named `live` and an AgentBox template
-named `codex` that runs the image-capable agent. This test creates disposable sessions and uses
+named `codex` that runs the image-capable agent. On the test Orpheus instance,
+configure the [`mattermost` file service](docs/CONFIGURATION.md#attachments-and-links)
+with the endpoint from `MM_TEST_URL`. It must provide `MATTERMOST_URL` and
+`MATTERMOST_BOT_TOKEN` for the bot identified by `MM_TEST_BOT_ID`.
+
+This test creates disposable sessions and uses
 the same embedded hooks as production, without installing a connector binary.
 
 With `AGENTBOX_API_KEY`, `TestLiveSandboxFileHooks` also checks file preparation,
