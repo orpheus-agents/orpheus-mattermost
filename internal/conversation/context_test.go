@@ -26,6 +26,47 @@ func TestMentionMarkdown(t *testing.T) {
 	}
 }
 
+func TestMentionUnderscores(t *testing.T) {
+	for _, tc := range []struct {
+		body string
+		want bool
+	}{
+		{"@orpheus_helper hello", true},
+		{"hello **@Orpheus_Helper**!", true},
+		{"[ask @orpheus_helper](https://example.com)", true},
+		{"@one_two_three check", true},
+		{"@orpheus_helper.team", false},
+		{"@orpheus_helper. Please review", true},
+		{"@orpheus_helper...", true},
+		{"@team.one_bot check", true},
+		{"Please review, @www.orpheus", true},
+		{"@orpheus_helper.www.example.com", false},
+		{"see www.example.com/@orpheus_helper", false},
+		{"(www.example.com/@orpheus_helper)", false},
+		{"https://example.com/@orpheus_helper", false},
+		{"https://example.com/ ask @orpheus_helper", true},
+		{"**https://example.com**,@orpheus_helper", true},
+		{"__https://example.com__,@orpheus_helper", true},
+		{"https://example.com/`see @orpheus_helper`", false},
+		{"http:@orpheus_helper please review", true},
+		{"https://intranet/@orpheus_helper", false},
+		{"https://example.com/user_name/@orpheus_helper", false},
+		{"@orpheus_helper_other", false},
+		{"name@orpheus_helper", false},
+		{"\\@orpheus_helper", false},
+		{"`@orpheus_helper`", false},
+		{"@orpheus_\nhelper", false},
+		{"@orpheus_**helper**", false},
+		{"[open](https://example.com/@orpheus_helper)", false},
+	} {
+		t.Run(tc.body, func(t *testing.T) {
+			if got := Mention(tc.body, []string{"orpheus_helper", "one_two_three", "team.one_bot", "www.orpheus"}); got != tc.want {
+				t.Fatalf("got %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestTriggerPolicy(t *testing.T) {
 	b, key, _ := builder(t)
 	for _, tc := range []struct {

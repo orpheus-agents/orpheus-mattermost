@@ -23,6 +23,10 @@ import (
 	"github.com/yuin/goldmark/text"
 )
 
+// Match bare URLs only after Markdown has established code and emphasis boundaries.
+// A www. prefix can also be part of a username, including after @ or a period.
+var bareURL = regexp.MustCompile(`(?i)(?:\b(?:https?|ftp)://|(?:^|[\s\p{Z}*~()<>])www\.)[\p{L}\p{N}][^\s\p{Z}<>]*`)
+
 // Mention parses Markdown first; code and escaped @ cannot become triggers.
 func Mention(body string, names []string) bool {
 	source := []byte(body)
@@ -40,7 +44,24 @@ func Mention(body string, names []string) bool {
 		if !ok {
 			return ast.WalkContinue, nil
 		}
-		s := strings.ToLower(string(node.Segment.Value(source)))
+		// Goldmark can split a literal username at underscores. Scan each
+		// contiguous run of plain text once, without crossing Markdown markup.
+		if prev, ok := node.PreviousSibling().(*ast.Text); ok && prev.Segment.Stop == node.Segment.Start {
+			return ast.WalkContinue, nil
+		}
+		end := node.Segment.Stop
+		for sibling := node.NextSibling(); sibling != nil; sibling = sibling.NextSibling() {
+			next, ok := sibling.(*ast.Text)
+			if !ok || next.Segment.Start != end {
+				break
+			}
+			end = next.Segment.Stop
+		}
+		span := body[node.Segment.Start:end]
+		if !strings.Contains(span, "@") {
+			return ast.WalkContinue, nil
+		}
+		s := strings.ToLower(bareURL.ReplaceAllString(span, " "))
 		for _, name := range names {
 			needle := "@" + strings.ToLower(name)
 			offset := 0
@@ -62,7 +83,8 @@ func Mention(body string, names []string) bool {
 					valid = valid && slashes%2 == 0
 				}
 				if end < len(s) {
-					next, _ := utf8.DecodeRuneInString(s[end:])
+					// Periods can end a sentence or separate parts of a username.
+					next, _ := utf8.DecodeRuneInString(strings.TrimLeft(s[end:], "."))
 					valid = valid && !unicode.IsLetter(next) && !unicode.IsDigit(next) && next != '_' && next != '-'
 				}
 				if valid {
