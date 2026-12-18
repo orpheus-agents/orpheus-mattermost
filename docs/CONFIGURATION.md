@@ -332,12 +332,13 @@ with the broker. Set `delivery = "broker"`, add `broker = { auth = "bearer" }`
 and supply the bot token to the broker. The connector still needs its own
 direct access to the bot.
 
-Broker credential names are reserved. [Drain affected workflows](#reload-and-operation)
-before moving a source to the broker. Remove it from `HARNESS_ENV_ALLOWLIST`
-on the API and worker, workflow `env_from` lists and direct services.
-Increment `revision` if an agent session still references the old source.
+Broker credential names are reserved. Use a distinct source if the old
+one is still needed for [pending requests](#reload-and-operation).
+The broker source must be absent from `HARNESS_ENV_ALLOWLIST` on the API
+and worker, workflow `env_from` lists and direct services. Increment
+`revision` if an agent session still references a retired source.
 
-To keep an existing source name, use
+To map a different source name to the variable the hooks expect, use
 `credentials.key = { env = "BOT_KEY", as = "MATTERMOST_BOT_TOKEN" }`.
 
 The `files` mapping has these defaults:
@@ -375,13 +376,13 @@ through a restart. Adding a connection or changing its URL/token reference also
 requires a restart; workflow policy changes on existing connections reload in place. Mount the directory when using containers so that atomic file
 replacement is visible inside the container.
 
-Before changing file services, credentials or delivery modes, set
-`draining: true` on affected workflows and reload. Keep the old service
-definitions, credentials, worker variables and allowlist entries available
-until all queued and active runs finish their final hooks and delivery.
-This includes runs that still reference a worker token through `env_from`,
-even for direct delivery. Apply the new configuration, then clear `draining`
-and reload to resume submissions.
+Pending submissions retry with their original workflow. Setting
+`draining: true` pauses those retries until submissions resume. When changing
+file services or credentials, keep the previous service definitions,
+credentials, worker variables and allowlist entries available through
+resumption. Retire them only after pending submissions have settled and
+all runs using them have finished final hooks and delivery. This includes
+runs that reference a worker token through `env_from` for direct delivery.
 
 Before removing a workflow, set `draining: true` and wait for delivery to finish.
 Removing it stops admission and cancels active work. During `finalizing`, the
