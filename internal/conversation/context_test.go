@@ -39,6 +39,10 @@ func TestMentionUnderscores(t *testing.T) {
 		{"@orpheus_helper. Please review", true},
 		{"@orpheus_helper...", true},
 		{"@team.one_bot check", true},
+		{"Please review, @www.orpheus", true},
+		{"@orpheus_helper.www.example.com", false},
+		{"see www.example.com/@orpheus_helper", false},
+		{"(www.example.com/@orpheus_helper)", false},
 		{"https://example.com/@orpheus_helper", false},
 		{"https://example.com/ ask @orpheus_helper", true},
 		{"**https://example.com**,@orpheus_helper", true},
@@ -56,7 +60,7 @@ func TestMentionUnderscores(t *testing.T) {
 		{"[open](https://example.com/@orpheus_helper)", false},
 	} {
 		t.Run(tc.body, func(t *testing.T) {
-			if got := Mention(tc.body, []string{"orpheus_helper", "one_two_three", "team.one_bot"}); got != tc.want {
+			if got := Mention(tc.body, []string{"orpheus_helper", "one_two_three", "team.one_bot", "www.orpheus"}); got != tc.want {
 				t.Fatalf("got %v, want %v", got, tc.want)
 			}
 		})

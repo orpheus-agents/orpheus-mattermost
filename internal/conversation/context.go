@@ -24,7 +24,8 @@ import (
 )
 
 // Match bare URLs only after Markdown has established code and emphasis boundaries.
-var bareURL = regexp.MustCompile(`(?i)\b(?:(?:https?|ftp)://|www\.)[^\s\p{Z}<>"']+`)
+// A www. prefix can also be part of a username, including after @ or a period.
+var bareURL = regexp.MustCompile(`(?i)(?:\b(?:https?|ftp)://|(?:^|[\s\p{Z}*~()<>])www\.)[\p{L}\p{N}][^\s\p{Z}<>]*`)
 
 // Mention parses Markdown first; code and escaped @ cannot become triggers.
 func Mention(body string, names []string) bool {
