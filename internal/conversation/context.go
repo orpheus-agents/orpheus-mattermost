@@ -20,19 +20,16 @@ import (
 	"github.com/orpheus-agents/orpheus-mattermost/internal/mattermost"
 	"github.com/yuin/goldmark"
 	"github.com/yuin/goldmark/ast"
-	"github.com/yuin/goldmark/extension"
 	"github.com/yuin/goldmark/text"
 )
 
-// Accept intranet hosts too, but leave emphasis delimiters to Markdown.
-var mentionMarkdown = goldmark.New(goldmark.WithExtensions(extension.NewLinkify(
-	extension.WithLinkifyURLRegexp(regexp.MustCompile(`^(?:https?|ftp)://[\p{L}\p{N}][^\s\p{Z}<>\[\]"'*]*`)),
-)))
+// Match bare URLs only after Markdown has established code and emphasis boundaries.
+var bareURL = regexp.MustCompile(`(?i)\b(?:(?:https?|ftp)://|www\.)[^\s\p{Z}<>"']+`)
 
 // Mention parses Markdown first; code and escaped @ cannot become triggers.
 func Mention(body string, names []string) bool {
 	source := []byte(body)
-	root := mentionMarkdown.Parser().Parse(text.NewReader(source))
+	root := goldmark.DefaultParser().Parse(text.NewReader(source))
 	found := false
 	_ = ast.Walk(root, func(n ast.Node, entering bool) (ast.WalkStatus, error) {
 		if !entering {
@@ -59,7 +56,11 @@ func Mention(body string, names []string) bool {
 			}
 			end = next.Segment.Stop
 		}
-		s := strings.ToLower(body[node.Segment.Start:end])
+		span := body[node.Segment.Start:end]
+		if !strings.Contains(span, "@") {
+			return ast.WalkContinue, nil
+		}
+		s := strings.ToLower(bareURL.ReplaceAllString(span, " "))
 		for _, name := range names {
 			needle := "@" + strings.ToLower(name)
 			offset := 0

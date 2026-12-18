@@ -42,6 +42,8 @@ func TestMentionUnderscores(t *testing.T) {
 		{"https://example.com/@orpheus_helper", false},
 		{"https://example.com/ ask @orpheus_helper", true},
 		{"**https://example.com**,@orpheus_helper", true},
+		{"__https://example.com__,@orpheus_helper", true},
+		{"https://example.com/`see @orpheus_helper`", false},
 		{"http:@orpheus_helper please review", true},
 		{"https://intranet/@orpheus_helper", false},
 		{"https://example.com/user_name/@orpheus_helper", false},
