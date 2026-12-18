@@ -269,7 +269,9 @@ already gone.
 reject session creation. `env_from` can add individual ENV names. Configure the
 same catalog and `HARNESS_ENV_ALLOWLIST` on Orpheus API and worker. Only
 direct service credentials join the allowlist. Changing either selection
-rotates the session. Reordering it does not.
+rotates the session. Reordering it does not. If an agent service changes
+under the same code, increment `revision` to refresh the agent's environment
+on the next request. Existing processes retain their original environment.
 
 After correcting an unknown profile, template or service, increase `revision`
 and reload workflows. Rejected input is retried under the new effective revision
@@ -328,9 +330,14 @@ For broker delivery (Orpheus v0.22.0 or later), first
 The worker needs an HTTPS `BROKER_PUBLIC_URL` and shares `BROKER_SIGNING_KEY`
 with the broker. Set `delivery = "broker"`, add `broker = { auth = "bearer" }`
 and supply the bot token to the broker. The connector still needs its own
-direct access to the bot. Remove the token source from `HARNESS_ENV_ALLOWLIST`
-on the API and worker and from any workflow `env_from`. Direct services cannot
-use the same source name.
+direct access to the bot.
+
+Broker credential names are reserved. Before reusing a source name that
+file hooks or agents receive through `env_from`, stop submissions using that
+reference. Let queued and active runs finish, including their final hooks.
+Remove the source from `HARNESS_ENV_ALLOWLIST` on the API and worker, workflow
+`env_from` lists and direct services before enabling broker delivery.
+Sessions with a stored `env_from` reference need a new session revision.
 
 If the source token has a different name, use `credentials.key = { env = "BOT_KEY", as = "MATTERMOST_BOT_TOKEN" }`.
 
