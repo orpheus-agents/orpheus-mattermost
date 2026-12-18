@@ -40,7 +40,20 @@ func Mention(body string, names []string) bool {
 		if !ok {
 			return ast.WalkContinue, nil
 		}
-		s := strings.ToLower(string(node.Segment.Value(source)))
+		// Goldmark can split a literal username at underscores. Scan each
+		// contiguous run of plain text once, without crossing Markdown markup.
+		if prev, ok := node.PreviousSibling().(*ast.Text); ok && prev.Segment.Stop == node.Segment.Start {
+			return ast.WalkContinue, nil
+		}
+		end := node.Segment.Stop
+		for sibling := node.NextSibling(); sibling != nil; sibling = sibling.NextSibling() {
+			next, ok := sibling.(*ast.Text)
+			if !ok || next.Segment.Start != end {
+				break
+			}
+			end = next.Segment.Stop
+		}
+		s := strings.ToLower(body[node.Segment.Start:end])
 		for _, name := range names {
 			needle := "@" + strings.ToLower(name)
 			offset := 0

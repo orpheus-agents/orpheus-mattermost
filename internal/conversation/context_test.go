@@ -26,6 +26,31 @@ func TestMentionMarkdown(t *testing.T) {
 	}
 }
 
+func TestMentionUnderscores(t *testing.T) {
+	for _, tc := range []struct {
+		body string
+		want bool
+	}{
+		{"@orpheus_helper hello", true},
+		{"hello **@Orpheus_Helper**!", true},
+		{"[ask @orpheus_helper](https://example.com)", true},
+		{"@one_two_three check", true},
+		{"@orpheus_helper_other", false},
+		{"name@orpheus_helper", false},
+		{"\\@orpheus_helper", false},
+		{"`@orpheus_helper`", false},
+		{"@orpheus_\nhelper", false},
+		{"@orpheus_**helper**", false},
+		{"[open](https://example.com/@orpheus_helper)", false},
+	} {
+		t.Run(tc.body, func(t *testing.T) {
+			if got := Mention(tc.body, []string{"orpheus_helper", "one_two_three"}); got != tc.want {
+				t.Fatalf("got %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestTriggerPolicy(t *testing.T) {
 	b, key, _ := builder(t)
 	for _, tc := range []struct {
