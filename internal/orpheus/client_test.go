@@ -242,11 +242,13 @@ func TestSnapshotReadsMessageMetadata(t *testing.T) {
 		Profile: "alternate", SandboxTemplate: "opencode"}
 	sid, rid := uuid.NewString(), uuid.NewString()
 	includeMetadata := true
-	runWithServices := map[string]any{"id": rid, "session_id": sid, "number": 1, "status": "completed", "services": []string{"registry"}, "env_names": []string{}, "env_from": []string{}, "harness_env_names": []string{"HOST"}, "hooks": []any{map[string]any{"name": "after_run", "status": "completed", "env_names": []string{"HOOK_TOKEN"}}}}
+	sessionServices := []map[string]any{{"code": "agent-service", "id": uuid.NewString()}, {"code": "removed", "id": nil}}
+	hookServices := []map[string]any{{"code": "chat-files", "id": uuid.NewString()}, {"code": "registry", "id": nil}}
+	runWithServices := map[string]any{"id": rid, "session_id": sid, "number": 1, "status": "completed", "services": hookServices, "env_names": []string{}, "env_from": []string{}, "harness_env_names": []string{"HOST"}, "hooks": []any{map[string]any{"name": "after_run", "status": "completed", "env_names": []string{"HOOK_TOKEN"}}}}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.URL.Path == "/api/v1/sessions":
-			_ = json.NewEncoder(w).Encode(map[string]any{"items": []any{map[string]any{"id": sid, "namespace": key.Namespace(), "external_key": key.External(), "created_at": time.Now(), "configuration": map[string]any{"sandbox": map[string]any{"services": []string{"agent-service"}, "env_names": []string{}, "env_from": []string{}}, "limits": map[string]int{"max_session_tokens": 1000}}}}})
+			_ = json.NewEncoder(w).Encode(map[string]any{"items": []any{map[string]any{"id": sid, "namespace": key.Namespace(), "external_key": key.External(), "created_at": time.Now(), "configuration": map[string]any{"sandbox": map[string]any{"services": sessionServices, "env_names": []string{}, "env_from": []string{}}, "limits": map[string]int{"max_session_tokens": 1000}}}}})
 		case strings.HasSuffix(r.URL.Path, "/runs"):
 			_ = json.NewEncoder(w).Encode(map[string]any{"items": []any{runWithServices}})
 		case strings.HasSuffix(r.URL.Path, "/runs/"+rid):
@@ -346,7 +348,11 @@ func TestSSEReconnectRetainsCursor(t *testing.T) {
 		}
 		w.Header().Set("Content-Type", "text/event-stream")
 		if calls == 1 {
-			_, _ = w.Write([]byte("id: 42\ndata: {}\n\n"))
+			_, _ = io.WriteString(w, `id: 42
+event: run.updated
+data: {"type":"run.updated","id":"42","data":{"services":[{"code":"chat-files","id":"88888888-8888-4888-8888-888888888888"},{"code":"removed","id":null}]}}
+
+`)
 		}
 	}))
 	defer s.Close()
