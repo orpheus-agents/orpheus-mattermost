@@ -312,14 +312,32 @@ To let it call Mattermost as well, add `mattermost` to `services`. For
 multiple bots, configure one service per bot and select the matching code.
 Changing the file service starts a new session on the next request.
 
-In Orpheus Web, open **Settings → Services**. Create `mattermost` with
+In Orpheus Web v0.16.0 or later, open **Settings → Services**. Create `mattermost` with
 the bot's server URL as its endpoint. Map `MATTERMOST_URL` to the endpoint
 and assign the `key` credential to `MATTERMOST_BOT_TOKEN`. Enter the bot
 token as its secret. The connector keeps its own direct bot access.
 
+Without the editor, send an authenticated `POST /api/v1/services` to
+Orpheus with the following JSON. Substitute the endpoint and test
+placeholder in your client. Never commit the bot token.
+
+```json
+{
+  "code": "mattermost",
+  "name": "Mattermost",
+  "description": "File transfer for the assistant bot",
+  "endpoint": "https://chat.example.com",
+  "delivery": "direct",
+  "environment": {"MATTERMOST_URL": {"from": "endpoint"}},
+  "credentials": {"key": "MATTERMOST_BOT_TOKEN"},
+  "secrets": {"key": "example-only"}
+}
+```
+
 Choose direct delivery to supply the bot token to the hooks. For broker
-delivery, [configure the HTTP broker](https://orpheus-agents.github.io/en/configuration/secrets.html#broker)
-and select Bearer authentication. Use the same `BROKER_ENCRYPTION_KEY` on
+delivery, [configure the HTTP broker](https://github.com/orpheus-agents/orpheus/blob/v0.24.0/docs/service-broker.md#setup)
+and select Bearer authentication. In the JSON above, set `delivery` to
+`broker` and add `"broker": {"auth": "bearer"}`. Use the same `BROKER_ENCRYPTION_KEY` on
 the Orpheus API and broker. Keep it separate from the signing key shared
 by the worker and broker.
 

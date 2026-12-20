@@ -2,6 +2,7 @@ package orpheus
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -15,6 +16,7 @@ import (
 	"github.com/orpheus-agents/orpheus-mattermost/internal/attachments"
 	"github.com/orpheus-agents/orpheus-mattermost/internal/config"
 	"github.com/orpheus-agents/orpheus-mattermost/internal/conversation"
+	api "github.com/orpheus-agents/orpheus/client"
 )
 
 func TestPaginationBeyond200Items(t *testing.T) {
@@ -336,6 +338,17 @@ func TestErrorsDoNotEchoServerSecrets(t *testing.T) {
 }
 
 func TestSSEReconnectRetainsCursor(t *testing.T) {
+	sid, now := uuid.New(), time.Now().UTC()
+	event := api.RunEvent{ID: "42", SessionID: sid, CreatedAt: now, Type: api.RunUpdated,
+		Data: api.Run{ID: uuid.New(), SessionID: sid, CreatedAt: now, Number: 1, Status: api.RunStatusAccepted,
+			Hooks: []api.HookResult{}, EnvNames: []string{}, EnvFrom: []string{},
+			Services: []api.ServiceRef{{Code: "chat-files", ID: new(uuid.New())}, {Code: "removed"}},
+		},
+	}
+	raw, err := json.Marshal(event)
+	if err != nil {
+		t.Fatal(err)
+	}
 	calls := 0
 	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls++
@@ -348,11 +361,7 @@ func TestSSEReconnectRetainsCursor(t *testing.T) {
 		}
 		w.Header().Set("Content-Type", "text/event-stream")
 		if calls == 1 {
-			_, _ = io.WriteString(w, `id: 42
-event: run.updated
-data: {"type":"run.updated","id":"42","data":{"services":[{"code":"chat-files","id":"88888888-8888-4888-8888-888888888888"},{"code":"removed","id":null}]}}
-
-`)
+			_, _ = fmt.Fprintf(w, "id: %s\nevent: %s\ndata: %s\n\n", event.ID, event.Type, raw)
 		}
 	}))
 	defer s.Close()
@@ -360,10 +369,9 @@ data: {"type":"run.updated","id":"42","data":{"services":[{"code":"chat-files","
 	if e != nil {
 		t.Fatal(e)
 	}
-	sid := uuid.NewString()
 	notifications := 0
 	for range 2 {
-		if e = c.Watch(t.Context(), sid, func() { notifications++ }); e != nil {
+		if e = c.Watch(t.Context(), sid.String(), func() { notifications++ }); e != nil {
 			t.Fatal(e)
 		}
 	}
