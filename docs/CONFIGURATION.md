@@ -266,9 +266,11 @@ readiness and new runs until a retry succeeds; a `404` means the membership is
 already gone.
 
 `services` contains unique codes from the Orpheus service catalog. Unknown codes
-reject session creation. `env_from` can add individual ENV names. Configure the
-same catalog and `HARNESS_ENV_ALLOWLIST` on Orpheus API and worker. Only
-direct service credentials join the allowlist. Changing either selection
+reject session creation. `env_from` can add individual ENV names. Configure
+`HARNESS_ENV_ALLOWLIST` on the Orpheus API and worker. Database services
+never grant access to worker ENV. A direct service in the installation
+file grants access to its source names only while its code has no database
+entry. Changing either selection
 rotates the session. Reordering it does not. If an agent service changes
 under the same code, increment `revision` to refresh the agent's environment
 on the next request. Existing processes retain their original environment.
@@ -310,36 +312,40 @@ To let it call Mattermost as well, add `mattermost` to `services`. For
 multiple bots, configure one service per bot and select the matching code.
 Changing the file service starts a new session on the next request.
 
-For direct delivery, set the token on the worker. On Orpheus v0.18.0
-through v0.21.x, omit the `id` line. On v0.22.0 and later, assign a
-unique UUID to each service.
+In Orpheus Web v0.16.0 or later, open **Settings → Services**. Create `mattermost` with
+the bot's server URL as its endpoint. Map `MATTERMOST_URL` to the endpoint
+and assign the `key` credential to `MATTERMOST_BOT_TOKEN`. Enter the bot
+token as its secret. The connector keeps its own direct bot access.
 
-```toml
-[services.mattermost]
-id = "020e15e8-ee24-4d35-9f06-3d40ddc1debb"
-name = "Mattermost"
-description = "File transfer for the assistant bot"
-delivery = "direct"
-endpoint = "https://chat.example.com"
-credentials.key = { env = "MATTERMOST_BOT_TOKEN" }
-environment.MATTERMOST_URL = { from = "endpoint" }
+Without the editor, send an authenticated `POST /api/v1/services` to
+Orpheus with the following JSON. Substitute the endpoint and test
+placeholder in your client. Never commit the bot token.
+
+```json
+{
+  "code": "mattermost",
+  "name": "Mattermost",
+  "description": "File transfer for the assistant bot",
+  "endpoint": "https://chat.example.com",
+  "delivery": "direct",
+  "environment": {"MATTERMOST_URL": {"from": "endpoint"}},
+  "credentials": {"key": "MATTERMOST_BOT_TOKEN"},
+  "secrets": {"key": "example-only"}
+}
 ```
 
-For broker delivery (Orpheus v0.22.0 or later), first
-[configure the HTTP broker](https://orpheus-agents.github.io/en/configuration/secrets.html#broker).
-The worker needs an HTTPS `BROKER_PUBLIC_URL` and shares `BROKER_SIGNING_KEY`
-with the broker. Set `delivery = "broker"`, add `broker = { auth = "bearer" }`
-and supply the bot token to the broker. The connector still needs its own
-direct access to the bot.
+Choose direct delivery to supply the bot token to the hooks. For broker
+delivery, [configure the HTTP broker](https://github.com/orpheus-agents/orpheus/blob/v0.24.0/docs/service-broker.md#setup)
+and select Bearer authentication. In the JSON above, set `delivery` to
+`broker` and add `"broker": {"auth": "bearer"}`. Use the same `BROKER_ENCRYPTION_KEY` on
+the Orpheus API and broker. Keep it separate from the signing key shared
+by the worker and broker.
 
-Broker credential names are reserved. Use a distinct source if the old
-one is still needed for [pending requests](#reload-and-operation).
-The broker source must be absent from `HARNESS_ENV_ALLOWLIST` on the API
-and worker, workflow `env_from` lists and direct services. Increment
-`revision` if an agent session still references a retired source.
-
-To map a different source name to the variable the hooks expect, use
-`credentials.key = { env = "BOT_KEY", as = "MATTERMOST_BOT_TOKEN" }`.
+Workflows continue to use codes. Upgrade the connector with Orpheus
+v0.24 because session and run responses now include service IDs.
+A database entry supersedes the file service with the same code. A running
+agent can retain the old token. Increase the workflow revision to start
+fresh if the agent needs the new credentials.
 
 The `files` mapping has these defaults:
 

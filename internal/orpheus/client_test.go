@@ -2,6 +2,7 @@ package orpheus
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -15,6 +16,7 @@ import (
 	"github.com/orpheus-agents/orpheus-mattermost/internal/attachments"
 	"github.com/orpheus-agents/orpheus-mattermost/internal/config"
 	"github.com/orpheus-agents/orpheus-mattermost/internal/conversation"
+	api "github.com/orpheus-agents/orpheus/client"
 )
 
 func TestPaginationBeyond200Items(t *testing.T) {
@@ -242,11 +244,13 @@ func TestSnapshotReadsMessageMetadata(t *testing.T) {
 		Profile: "alternate", SandboxTemplate: "opencode"}
 	sid, rid := uuid.NewString(), uuid.NewString()
 	includeMetadata := true
-	runWithServices := map[string]any{"id": rid, "session_id": sid, "number": 1, "status": "completed", "services": []string{"registry"}, "env_names": []string{}, "env_from": []string{}, "harness_env_names": []string{"HOST"}, "hooks": []any{map[string]any{"name": "after_run", "status": "completed", "env_names": []string{"HOOK_TOKEN"}}}}
+	sessionServices := []map[string]any{{"code": "agent-service", "id": uuid.NewString()}, {"code": "removed", "id": nil}}
+	hookServices := []map[string]any{{"code": "chat-files", "id": uuid.NewString()}, {"code": "registry", "id": nil}}
+	runWithServices := map[string]any{"id": rid, "session_id": sid, "number": 1, "status": "completed", "services": hookServices, "env_names": []string{}, "env_from": []string{}, "harness_env_names": []string{"HOST"}, "hooks": []any{map[string]any{"name": "after_run", "status": "completed", "env_names": []string{"HOOK_TOKEN"}}}}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.URL.Path == "/api/v1/sessions":
-			_ = json.NewEncoder(w).Encode(map[string]any{"items": []any{map[string]any{"id": sid, "namespace": key.Namespace(), "external_key": key.External(), "created_at": time.Now(), "configuration": map[string]any{"sandbox": map[string]any{"services": []string{"agent-service"}, "env_names": []string{}, "env_from": []string{}}, "limits": map[string]int{"max_session_tokens": 1000}}}}})
+			_ = json.NewEncoder(w).Encode(map[string]any{"items": []any{map[string]any{"id": sid, "namespace": key.Namespace(), "external_key": key.External(), "created_at": time.Now(), "configuration": map[string]any{"sandbox": map[string]any{"services": sessionServices, "env_names": []string{}, "env_from": []string{}}, "limits": map[string]int{"max_session_tokens": 1000}}}}})
 		case strings.HasSuffix(r.URL.Path, "/runs"):
 			_ = json.NewEncoder(w).Encode(map[string]any{"items": []any{runWithServices}})
 		case strings.HasSuffix(r.URL.Path, "/runs/"+rid):
@@ -334,6 +338,17 @@ func TestErrorsDoNotEchoServerSecrets(t *testing.T) {
 }
 
 func TestSSEReconnectRetainsCursor(t *testing.T) {
+	sid, now := uuid.New(), time.Now().UTC()
+	event := api.RunEvent{ID: "42", SessionID: sid, CreatedAt: now, Type: api.RunUpdated,
+		Data: api.Run{ID: uuid.New(), SessionID: sid, CreatedAt: now, Number: 1, Status: api.RunStatusAccepted,
+			Hooks: []api.HookResult{}, EnvNames: []string{}, EnvFrom: []string{},
+			Services: []api.ServiceRef{{Code: "chat-files", ID: new(uuid.New())}, {Code: "removed"}},
+		},
+	}
+	raw, err := json.Marshal(event)
+	if err != nil {
+		t.Fatal(err)
+	}
 	calls := 0
 	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls++
@@ -346,7 +361,7 @@ func TestSSEReconnectRetainsCursor(t *testing.T) {
 		}
 		w.Header().Set("Content-Type", "text/event-stream")
 		if calls == 1 {
-			_, _ = w.Write([]byte("id: 42\ndata: {}\n\n"))
+			_, _ = fmt.Fprintf(w, "id: %s\nevent: %s\ndata: %s\n\n", event.ID, event.Type, raw)
 		}
 	}))
 	defer s.Close()
@@ -354,10 +369,9 @@ func TestSSEReconnectRetainsCursor(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	sid := uuid.NewString()
 	notifications := 0
 	for range 2 {
-		if e = c.Watch(t.Context(), sid, func() { notifications++ }); e != nil {
+		if e = c.Watch(t.Context(), sid.String(), func() { notifications++ }); e != nil {
 			t.Fatal(e)
 		}
 	}
