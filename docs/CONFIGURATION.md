@@ -265,13 +265,14 @@ and, for an allowlist, `include_ids` before adding the bot. Removal failures blo
 readiness and new runs until a retry succeeds; a `404` means the membership is
 already gone.
 
-`services` contains unique codes from the Orpheus service catalog. Unknown codes
-reject session creation. `env_from` can add individual ENV names. Configure
-`HARNESS_ENV_ALLOWLIST` on the Orpheus API and worker. Database services
-never grant access to worker ENV. A direct service in the installation
-file grants access to its source names only while its code has no database
-entry. Changing either selection
-rotates the session. Reordering it does not. If an agent service changes
+`services` contains unique codes from **Settings → Services** in Orpheus Web.
+An unknown code prevents session creation. To pass an additional variable
+through `env_from`, set it on the worker and include its name in
+`HARNESS_ENV_ALLOWLIST` on both the Orpheus API and worker. Selecting a
+service does not extend this list.
+
+Changing either selection starts a new session. Reordering it does not.
+If an agent service changes
 under the same code, increment `revision` to refresh the agent's environment
 on the next request. Existing processes retain their original environment.
 
@@ -312,10 +313,11 @@ To let it call Mattermost as well, add `mattermost` to `services`. For
 multiple bots, configure one service per bot and select the matching code.
 Changing the file service starts a new session on the next request.
 
-In Orpheus Web v0.16.0 or later, open **Settings → Services**. Create `mattermost` with
-the bot's server URL as its endpoint. Map `MATTERMOST_URL` to the endpoint
-and assign the `key` credential to `MATTERMOST_BOT_TOKEN`. Enter the bot
-token as its secret. The connector keeps its own direct bot access.
+In Orpheus Web, open **Settings → Services → Add service**. Use `mattermost`
+as the code and the bot's server URL as the endpoint. Map `MATTERMOST_URL`
+to the endpoint. Under **Credentials**, enter `MATTERMOST_BOT_TOKEN` as
+the client ENV name and paste the bot token. The connector also needs
+the same token in its own environment for direct access to Mattermost.
 
 Without the editor, send an authenticated `POST /api/v1/services` to
 Orpheus with the following JSON. Substitute the endpoint and test
@@ -335,17 +337,17 @@ placeholder in your client. Never commit the bot token.
 ```
 
 Choose direct delivery to supply the bot token to the hooks. For broker
-delivery, [configure the HTTP broker](https://github.com/orpheus-agents/orpheus/blob/v0.24.0/docs/service-broker.md#setup)
+delivery, [configure the HTTP broker](https://github.com/orpheus-agents/orpheus/blob/v0.25.0/docs/service-broker.md#setup)
 and select Bearer authentication. In the JSON above, set `delivery` to
 `broker` and add `"broker": {"auth": "bearer"}`. Use the same `BROKER_ENCRYPTION_KEY` on
 the Orpheus API and broker. Keep it separate from the signing key shared
 by the worker and broker.
 
-Workflows continue to use codes. Upgrade the connector with Orpheus
-v0.24 because session and run responses now include service IDs.
-A database entry supersedes the file service with the same code. A running
-agent can retain the old token. Increase the workflow revision to start
-fresh if the agent needs the new credentials.
+When rotating the token, update both the saved service and the connector
+environment. Restart the connector. Each new file hook uses the current
+service settings. A running agent with direct access keeps its original
+environment. Increase the workflow revision if it needs a fresh session.
+With broker delivery, the broker uses the new token on the next request.
 
 The `files` mapping has these defaults:
 
@@ -383,12 +385,11 @@ requires a restart; workflow policy changes on existing connections reload in pl
 replacement is visible inside the container.
 
 Pending submissions retry with their original workflow. Setting
-`draining: true` pauses those retries until submissions resume. When changing
-file services or credentials, keep the previous service definitions,
-credentials, worker variables and allowlist entries available through
-resumption. Retire them only after pending submissions have settled and
-all runs using them have finished final hooks and delivery. This includes
-runs that reference a worker token through `env_from` for direct delivery.
+`draining: true` pauses those retries until submissions resume. When switching
+`files.service`, keep the previous service available in Orpheus until
+pending submissions have settled and their final hooks and delivery have
+finished. Deleting the service revokes its broker tokens. Recreating the
+same code does not restore them.
 
 Before removing a workflow, set `draining: true` and wait for delivery to finish.
 Removing it stops admission and cancels active work. During `finalizing`, the
