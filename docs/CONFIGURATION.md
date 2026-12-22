@@ -356,34 +356,26 @@ and select Bearer authentication. In the JSON above, set `delivery` to
 the Orpheus API and broker. Keep it separate from the signing key shared
 by the worker and broker.
 
-**Rotating the file token in this example.** Only the file hooks use the
-`mattermost` service. If the agent shares the token, check the shared
-credential steps below before any changes. Replace the secret in Web. New hooks use the
-current settings. If the connector shares the token, update the variable
-named by `mattermost.token_env` too. In this repository's Compose setup,
-edit `.env` and run `make start` to recreate the container. Verify replies
-and file transfers.
+**Planned token rotation.** Check which file hooks, agents and connectors
+use the token. In this example only the hooks use the `mattermost` service.
 
-**Shared agent credentials.** Prefer a single source per agent ENV name.
-If several services or a service and `env_from` set the same variable,
-different values prevent startup. Rotate those copies together.
-
-1. Let runs that need clarification finish. Set `draining: true` on each
-   affected workflow and [reload](#reload-and-operation) to pause new
-   submissions and retries. Wait for accepted runs and their hooks to finish.
-2. Update every affected service. For `env_from`, recreate the workers
-   with the new variable value.
-3. Once the values agree across all sources and workers, clear the drain
-   and reload to resume submissions and retries.
-
-For direct agent access, increase `revision` before the final reload so new
-requests start fresh sessions. Even with a single source, let runs that
-need clarification finish before this change.
-
-**Before revoking the old token**, wait for all affected runs, hooks and
-deliveries to finish, including uploads already in progress and work started
-by [pending retries](#reload-and-operation). Let those retries settle too.
-A retry can resume an agent process that still has the original token.
+1. If several services or a service and `env_from` set the same agent ENV,
+   pause submissions and retries before updating any copy. Let runs that
+   need clarification finish, set `draining: true` on each affected workflow
+   and [reload](#reload-and-operation). Wait for accepted runs and hooks to
+   finish. Conflicting values prevent startup.
+2. Replace the secret in each affected file or agent service in Web.
+   For `env_from`, recreate all workers with the updated variable.
+3. For each connector using the token, update the variable named by
+   `mattermost.token_env` and recreate the container. In this repository's
+   Compose setup, edit `.env` and run `make start`.
+4. If the agent receives the token directly, let runs that need clarification
+   finish and increase `revision` for fresh sessions. Once all copies agree,
+   clear any drain set for rotation and reload to resume requests and retries.
+5. Verify replies, file transfers and any agent access. Before revoking the
+   old token, wait for pending retries to settle and all affected runs, hooks
+   and deliveries to finish. Include uploads already in progress and runs
+   started by retries, which can reuse an agent with the old token.
 
 The `files` mapping has these defaults:
 
