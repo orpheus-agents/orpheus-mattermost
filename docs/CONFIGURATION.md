@@ -322,8 +322,10 @@ In Orpheus Web, open **Settings → Services → Add service**.
    `File transfer for the assistant bot`.
 2. Set the endpoint to the bot's server URL. Choose **Direct** for this
    example or configure **Broker** with Bearer authentication as shown below.
-3. Map `MATTERMOST_URL` to the endpoint. Under **Credentials**, enter
-   `MATTERMOST_BOT_TOKEN` as the client ENV name, paste a bot token and save.
+3. Map `MATTERMOST_URL` to the endpoint. Under **Credentials**, click
+   **Add credential** for Direct. Bearer already has one row.
+4. Enter `MATTERMOST_BOT_TOKEN` in **ENV name**, paste the bot token in
+   **Secret** and click **Add service**.
 
 The connector reads its own token from the variable named by
 `mattermost.token_env`. The two tokens can differ but must authenticate
@@ -353,18 +355,22 @@ and select Bearer authentication. In the JSON above, set `delivery` to
 the Orpheus API and broker. Keep it separate from the signing key shared
 by the worker and broker.
 
-For a planned rotation, replace the token in the service. New file hooks use
-the current settings. The broker uses the new token on the next request.
-If the connector shares the token, update its environment too. With this
-repository's Compose setup, edit the variable named by `mattermost.token_env`
-in `.env` and run `make start` to recreate the container. A simple restart
-keeps the previous environment.
+For a planned rotation, update every copy of the token being replaced.
 
-If the agent also receives the bot token directly through `services`,
-increase `revision` and reload workflows to start a fresh session on the
-next request. A change to the token for file hooks alone needs no new
-session. Verify that the bot replies and transfers files. Wait for hooks
-and agents using the old token to finish before revoking it.
+1. Replace it in each affected `files.service` and agent service in
+   `services`. New hooks use the current settings. The broker uses the new
+   token on the next request.
+2. If `env_from` supplies the token, update the variable on every Orpheus
+   worker and restart those workers with the new environment.
+3. If the connector shares the token, update its environment. In this
+   repository's Compose setup, edit the variable named by `mattermost.token_env`
+   in `.env` and run `make start` to recreate the container. A simple restart
+   keeps the previous environment.
+4. If the agent receives the token directly, increase `revision` and reload
+   workflows to start a fresh session on the next request. File hooks alone
+   need no new session.
+5. Verify replies, file transfers and any direct agent access. Wait for
+   hooks and agents using the old token to finish before revoking it.
 
 The `files` mapping has these defaults:
 
