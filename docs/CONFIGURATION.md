@@ -316,12 +316,18 @@ To let it call Mattermost as well, add `mattermost` to `services`. For
 multiple bots, configure one service per bot and select the matching code.
 Changing the file service starts a new session on the next request.
 
-In Orpheus Web, open **Settings → Services → Add service**. Use `mattermost`
-as the code and the bot's server URL as the endpoint. Map `MATTERMOST_URL`
-to the endpoint. Under **Credentials**, enter `MATTERMOST_BOT_TOKEN` as
-the client ENV name and paste a bot token. The connector reads its own
-token from the variable named by `mattermost.token_env`. The two tokens
-can differ but must authenticate the same bot on the same server.
+In Orpheus Web, open **Settings → Services → Add service**.
+
+1. Enter the name `Mattermost`, code `mattermost` and description
+   `File transfer for the assistant bot`.
+2. Set the endpoint to the bot's server URL. Choose **Direct** for this
+   example or configure **Broker** with Bearer authentication as shown below.
+3. Map `MATTERMOST_URL` to the endpoint. Under **Credentials**, enter
+   `MATTERMOST_BOT_TOKEN` as the client ENV name, paste a bot token and save.
+
+The connector reads its own token from the variable named by
+`mattermost.token_env`. The two tokens can differ but must authenticate
+the same bot on the same server.
 
 Without the editor, send an authenticated `POST /api/v1/services` to
 Orpheus with the following JSON. Substitute the endpoint and test
@@ -347,12 +353,18 @@ and select Bearer authentication. In the JSON above, set `delivery` to
 the Orpheus API and broker. Keep it separate from the signing key shared
 by the worker and broker.
 
-For a planned rotation, replace the token in the service. If the connector
-also uses that token, update its environment and restart it. New file hooks
-use the current settings. The broker uses the new token on the next request.
-With direct delivery, wait for hooks and agents using the old token to
-finish before revoking it. Increase the workflow revision to start a fresh
-session on the next request.
+For a planned rotation, replace the token in the service. New file hooks use
+the current settings. The broker uses the new token on the next request.
+If the connector shares the token, update its environment too. With this
+repository's Compose setup, edit the variable named by `mattermost.token_env`
+in `.env` and run `make start` to recreate the container. A simple restart
+keeps the previous environment.
+
+If the agent also receives the bot token directly through `services`,
+increase `revision` and reload workflows to start a fresh session on the
+next request. A change to the token for file hooks alone needs no new
+session. Verify that the bot replies and transfers files. Wait for hooks
+and agents using the old token to finish before revoking it.
 
 The `files` mapping has these defaults:
 
