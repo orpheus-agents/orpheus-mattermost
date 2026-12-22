@@ -371,9 +371,10 @@ and recreate workers that supply the token through `env_from` with the new
 environment. For direct agent access, increase `revision` and reload
 workflows so new requests start fresh sessions.
 
-Before revoking the old token, wait for [pending submissions](#reload-and-operation)
-and all resulting runs, hooks and deliveries to finish. A retry can resume
-an older agent process that still has the original token.
+**Before revoking the old token**, wait for all affected runs, hooks and
+deliveries to finish, including uploads already in progress and work started
+by [pending retries](#reload-and-operation). Let those retries settle too.
+A retry can resume an agent process that still has the original token.
 
 The `files` mapping has these defaults:
 
@@ -409,6 +410,10 @@ configuration intact. Process ENV settings and credentials should be changed
 through a restart. Adding a connection or changing its URL/token reference also
 requires a restart; workflow policy changes on existing connections reload in place. Mount the directory when using containers so that atomic file
 replacement is visible inside the container.
+
+Before changing the effective workflow revision, including a change to
+`files.service` or `revision`, let runs that need user input finish.
+After a reload, new clarifications cannot reach runs on the old revision.
 
 Pending submissions retry with their original workflow. Setting
 `draining: true` pauses those retries until submissions resume. Keep the
