@@ -265,6 +265,10 @@ and, for an allowlist, `include_ids` before adding the bot. Removal failures blo
 readiness and new runs until a retry succeeds; a `404` means the membership is
 already gone.
 
+These service instructions cover Orpheus v0.25.0. If you use file-based
+services with v0.24.0, follow the [core upgrade guide](https://github.com/orpheus-agents/orpheus/blob/v0.25.0/docs/services.md#upgrading)
+before replacing them. A new record gets a different UUID.
+
 `services` contains unique codes from **Settings → Services** in Orpheus Web.
 An unknown code prevents session creation. To pass an additional variable
 through `env_from`, set it on the worker and include its name in
@@ -272,9 +276,8 @@ through `env_from`, set it on the worker and include its name in
 service does not extend this list.
 
 Changing either selection starts a new session. Reordering it does not.
-If an agent service changes
-under the same code, increment `revision` to refresh the agent's environment
-on the next request. Existing processes retain their original environment.
+If the code stays the same, increment `revision` when the agent needs
+a fresh environment on the next request.
 
 After correcting an unknown profile, template or service, increase `revision`
 and reload workflows. Rejected input is retried under the new effective revision
@@ -316,8 +319,9 @@ Changing the file service starts a new session on the next request.
 In Orpheus Web, open **Settings → Services → Add service**. Use `mattermost`
 as the code and the bot's server URL as the endpoint. Map `MATTERMOST_URL`
 to the endpoint. Under **Credentials**, enter `MATTERMOST_BOT_TOKEN` as
-the client ENV name and paste the bot token. The connector also needs
-the same token in its own environment for direct access to Mattermost.
+the client ENV name and paste a bot token. The connector reads its own
+token from the variable named by `mattermost.token_env`. The two tokens
+can differ but must authenticate the same bot on the same server.
 
 Without the editor, send an authenticated `POST /api/v1/services` to
 Orpheus with the following JSON. Substitute the endpoint and test
@@ -343,11 +347,12 @@ and select Bearer authentication. In the JSON above, set `delivery` to
 the Orpheus API and broker. Keep it separate from the signing key shared
 by the worker and broker.
 
-When rotating the token, update both the saved service and the connector
-environment. Restart the connector. Each new file hook uses the current
-service settings. A running agent with direct access keeps its original
-environment. Increase the workflow revision if it needs a fresh session.
-With broker delivery, the broker uses the new token on the next request.
+For a planned rotation, replace the token in the service. If the connector
+also uses that token, update its environment and restart it. New file hooks
+use the current settings. The broker uses the new token on the next request.
+With direct delivery, wait for hooks and agents using the old token to
+finish before revoking it. Increase the workflow revision to start a fresh
+session on the next request.
 
 The `files` mapping has these defaults:
 
@@ -385,11 +390,12 @@ requires a restart; workflow policy changes on existing connections reload in pl
 replacement is visible inside the container.
 
 Pending submissions retry with their original workflow. Setting
-`draining: true` pauses those retries until submissions resume. When switching
-`files.service`, keep the previous service available in Orpheus until
-pending submissions have settled and their final hooks and delivery have
-finished. Deleting the service revokes its broker tokens. Recreating the
-same code does not restore them.
+`draining: true` pauses those retries until submissions resume. Keep the
+original workflow's `files.service`, agent services and credentials available.
+Preserve worker variables referenced by `env_from` and their allowlist entries.
+Retire these resources only after pending submissions have settled and all
+runs using them have finished their final hooks and delivery. Deleting a
+service revokes its broker tokens. Recreating the same code does not restore them.
 
 Before removing a workflow, set `draining: true` and wait for delivery to finish.
 Removing it stops admission and cancels active work. During `finalizing`, the
