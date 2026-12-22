@@ -4,6 +4,14 @@ Run `make fix gofix check` and `make smoke` for local acceptance. CI uses mock
 services only. The live suite uses real Mattermost, AgentBox and model calls and
 must be run manually with the environment described in the README.
 
+Run Make as a non-root user. On Linux, Make detects your UID and primary GID.
+On other systems it defaults to 1000:1000. Each Compose project keeps separate
+caches per UID and GID pair. Changing either ID starts with fresh caches.
+
+Docker Compose defaults to 1000:1000 when run directly. To use your Linux
+IDs, run `export ORPHEUS_UID=$(id -u) ORPHEUS_GID=$(id -g)` before building
+and running the containers.
+
 ## External compatibility
 
 The validated combination is Mattermost 10.10.1 (REST API v4), Orpheus 0.2.0,
