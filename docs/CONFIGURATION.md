@@ -356,22 +356,27 @@ and select Bearer authentication. In the JSON above, set `delivery` to
 the Orpheus API and broker. Keep it separate from the signing key shared
 by the worker and broker.
 
-For a planned rotation, update every copy of the token being replaced.
+**Planned token rotation.** Prefer one source per agent ENV name. If a
+direct service and `env_from` set the same variable, different values
+prevent startup. Before changing either copy, set `draining: true` on
+affected workflows, [reload](#reload-and-operation) and wait for accepted
+runs, hooks and delivery to finish.
 
-1. Replace it in each affected `files.service` and agent service in
-   `services`. New hooks use the current settings. The broker uses the new
-   token on the next request.
-2. If `env_from` supplies the token, update the variable on every Orpheus
-   worker and restart those workers with the new environment.
-3. If the connector shares the token, update its environment. In this
-   repository's Compose setup, edit the variable named by `mattermost.token_env`
-   in `.env` and run `make start` to recreate the container. A simple restart
-   keeps the previous environment.
-4. If the agent receives the token directly, increase `revision` and reload
-   workflows to start a fresh session on the next request. File hooks alone
-   need no new session.
-5. Verify replies, file transfers and any direct agent access. Wait for
-   hooks and agents using the old token to finish before revoking it.
+Update each place that uses the token.
+
+- Replace it in the services selected by `files.service` and `services`.
+  New hooks read the current settings. The broker switches on the next request.
+- For `env_from`, restart every Orpheus worker with the new variable value.
+- For the connector, update the variable named by `mattermost.token_env`.
+  With this repository's Compose setup, edit `.env` and run `make start`
+  to recreate the container. A simple restart keeps the old environment.
+
+If the agent receives the token directly, increase `revision` for a fresh
+session. File hooks alone need no new session. Once the values agree on
+all workers, clear any drain set for rotation and reload to resume requests
+and pending retries. Verify replies, file transfers and any direct agent
+access. Wait for hooks and agents using the old token to finish before
+revoking it.
 
 The `files` mapping has these defaults:
 
