@@ -3,7 +3,11 @@ RUN = $(COMPOSE) --profile tools run --rm --no-deps tools
 export ORPHEUS_UID ?= $(shell if [ "$$(uname -s)" = Linux ]; then id -u; else echo 1000; fi)
 export ORPHEUS_GID ?= $(shell if [ "$$(uname -s)" = Linux ]; then id -g; else echo 1000; fi)
 export ORPHEUS_TOOLS_IMAGE := orpheus-mattermost-tools:$(shell cksum < .docker/tools/Dockerfile | awk '{print $$1 "-" $$2}')-$(ORPHEUS_UID)-$(ORPHEUS_GID)
-.PHONY: tools tools-build start stop fix gofix tidy-check gofix-check lint deadcode test test-go-race test-live vuln build check smoke
+.PHONY: check-user tools tools-build start stop fix gofix tidy-check gofix-check lint deadcode test test-go-race test-live vuln build check smoke
+
+tools tools-build start: check-user
+check-user:
+	@test "$(ORPHEUS_UID)" != 0 || { echo "Run make as a non-root user" >&2; exit 1; }
 
 tools:
 	@docker image inspect "$(ORPHEUS_TOOLS_IMAGE)" >/dev/null 2>&1 || $(COMPOSE) build tools
@@ -20,7 +24,7 @@ gofix: tools
 tidy-check: tools
 	$(RUN) go mod tidy -diff
 gofix-check: tools
-	$(RUN) sh -ec 'f=$$(mktemp); trap '\''rm -f "$$f"'\'' EXIT; go fix -diff ./... > "$$f"; if test -s "$$f"; then cat "$$f"; exit 1; fi'
+	$(RUN) go fix -diff ./...
 lint: tools
 	$(RUN) sh -ec 'files=$$(gofmt -l cmd internal tools); if test -n "$$files"; then printf "%s\n" "$$files"; exit 1; fi'
 	$(RUN) go vet ./...

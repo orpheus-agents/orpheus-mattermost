@@ -12,9 +12,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends python3 && rm -
 WORKDIR /app
 ARG ORPHEUS_UID=1000
 ARG ORPHEUS_GID=1000
-RUN (getent group "${ORPHEUS_GID}" || groupadd --gid "${ORPHEUS_GID}" orpheus) && \
-    useradd --create-home --uid "${ORPHEUS_UID}" --gid "${ORPHEUS_GID}" orpheus && \
-    mkdir -p /go/pkg/mod /home/orpheus/.cache/go-build && chown -R "${ORPHEUS_UID}:${ORPHEUS_GID}" /go /home/orpheus
+ENV HOME=/home/orpheus
+RUN mkdir -p /go/pkg/mod "$HOME/.cache/go-build" && chown -R "${ORPHEUS_UID}:${ORPHEUS_GID}" /go "$HOME"
 ENV GOCACHE=/home/orpheus/.cache/go-build
 USER ${ORPHEUS_UID}:${ORPHEUS_GID}
 CMD ["go", "test", "./..."]
