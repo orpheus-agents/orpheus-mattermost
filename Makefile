@@ -7,7 +7,7 @@ export ORPHEUS_TOOLS_IMAGE := orpheus-mattermost-tools:$(shell cksum < .docker/t
 
 tools tools-build start: check-user
 check-user:
-	@test "$(ORPHEUS_UID)" != 0 || { echo "Run make as a non-root user" >&2; exit 1; }
+	@test "$$(id -u)" -gt 0 && test "$$ORPHEUS_UID" -gt 0 || { echo "Run make as a non-root user with a positive ORPHEUS_UID" >&2; exit 1; }
 
 tools:
 	@docker image inspect "$(ORPHEUS_TOOLS_IMAGE)" >/dev/null 2>&1 || $(COMPOSE) build tools
