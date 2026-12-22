@@ -368,8 +368,9 @@ Conflicting values from multiple services or `env_from` prevent startup.
 Change duplicate sources together during an idle maintenance window with
 no new submissions, retries or active runs. Update all affected services
 and recreate workers that supply the token through `env_from` with the new
-environment. For direct agent access, increase `revision` and reload
-workflows so new requests start fresh sessions.
+environment. For direct agent access, let runs that need clarification
+finish before increasing `revision`. Then [reload workflows](#reload-and-operation)
+so new requests start fresh sessions.
 
 **Before revoking the old token**, wait for all affected runs, hooks and
 deliveries to finish, including uploads already in progress and work started
@@ -411,13 +412,14 @@ through a restart. Adding a connection or changing its URL/token reference also
 requires a restart; workflow policy changes on existing connections reload in place. Mount the directory when using containers so that atomic file
 replacement is visible inside the container.
 
-Before changing the effective workflow revision, including a change to
-`files.service` or `revision`, let runs that need user input finish.
-After a reload, new clarifications cannot reach runs on the old revision.
+Before switching `files.service`, increasing `revision` or enabling
+`draining`, let runs that need clarification finish. New user replies
+cannot reach a running agent during a drain or after the workflow's
+effective revision changes.
 
 Pending submissions retry with their original workflow. Setting
-`draining: true` pauses those retries until submissions resume. Keep the
-original workflow's `files.service`, agent services and credentials available.
+`draining: true` pauses those retries until submissions resume.
+Keep the previous file service, agent services and credentials available.
 Preserve worker variables referenced by `env_from` and their allowlist entries.
 Retire these resources only after pending submissions have settled and all
 runs using them have finished their final hooks and delivery. Deleting a
