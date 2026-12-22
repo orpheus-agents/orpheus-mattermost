@@ -316,7 +316,8 @@ To let it call Mattermost as well, add `mattermost` to `services`. For
 multiple bots, configure one service per bot and select the matching code.
 Changing the file service starts a new session on the next request.
 
-In Orpheus Web, open **Settings → Services → Add service**.
+In Orpheus Web v0.17.1, open **Settings → Services → Add service**.
+For older editors, use the API example below.
 
 1. Enter the name `Mattermost`, code `mattermost` and description
    `File transfer for the assistant bot`.
