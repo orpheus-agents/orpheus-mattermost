@@ -356,8 +356,10 @@ and select Bearer authentication. In the JSON above, set `delivery` to
 the Orpheus API and broker. Keep it separate from the signing key shared
 by the worker and broker.
 
-**Planned token rotation.** Check which file hooks, agents and connectors
-use the token. In this example only the hooks use the `mattermost` service.
+**Planned token rotation.** This procedure requires two valid tokens for
+the same bot. Create an additional token and keep the original valid
+through verification. Check which file hooks, agents and connectors use
+the original. In this example only the hooks use the `mattermost` service.
 
 1. Before a drain or revision change, [finish interactive work](#reload-and-operation),
    including pending retries. If several services or a service and `env_from`
@@ -413,12 +415,16 @@ requires a restart; workflow policy changes on existing connections reload in pl
 replacement is visible inside the container.
 
 **Finish interactive work before a reload.** If runs can need clarification,
-keep the current workflow active with `draining: false` until pending
-submissions settle and both existing runs and runs started by those retries
-finish. Only then change `files.service`, increase `revision` or enable
-`draining`. A drain blocks clarifications. After an effective revision
-change, new replies cannot reach runs on the previous revision, even if a
-retry starts them after the reload.
+pause automated triggers and ask users to hold new requests through the
+maintenance window. Keep the old workflow open for replies and pending
+retries with `draining: false`. Let retries settle and all resulting and
+active runs finish before changing `files.service`, increasing `revision`
+or enabling `draining`.
+
+A drain blocks clarifications. If a run still needs a reply, lift the drain
+on the old revision and let it finish before changing credentials. After
+an effective revision change, new replies cannot reach runs on the previous
+revision, even if a retry starts them after the reload.
 
 Pending submissions retry with their original workflow. Setting
 `draining: true` pauses those retries until submissions resume.
