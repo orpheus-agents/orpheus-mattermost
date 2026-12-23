@@ -110,9 +110,10 @@ disabled. Check `GET /api/v4/users/{human-user-id}` with the connector token bef
 deployment; do not infer availability from the bot's own profile. If email is
 absent, the agent must not guess the schedule owner.
 
-New inputs use renderer version 5. Once the connector has accepted them,
-keep version 5 support when rolling forward. Rolling back to a connector
-that recognizes only versions 1–4 can cause duplicate submissions.
+New inputs use renderer version 5. Rolling back to a version 4 connector
+stops reconciliation of threads with version 5 inputs. The connector reports
+`foreign input in owned Orpheus session` before it can replay receipts or
+accept later messages. Deploy an image that reads version 5 to resume processing.
 
 Cancellation notices distinguish timeouts, stop requests and token limits.
 A missing or unknown reason produces `Run cancelled.`
