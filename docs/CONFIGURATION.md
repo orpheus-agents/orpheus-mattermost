@@ -265,15 +265,19 @@ and, for an allowlist, `include_ids` before adding the bot. Removal failures blo
 readiness and new runs until a retry succeeds; a `404` means the membership is
 already gone.
 
-`services` contains unique codes from the Orpheus service catalog. Unknown codes
-reject session creation. `env_from` can add individual ENV names. Configure
-`HARNESS_ENV_ALLOWLIST` on the Orpheus API and worker. Database services
-never grant access to worker ENV. A direct service in the installation
-file grants access to its source names only while its code has no database
-entry. Changing either selection
-rotates the session. Reordering it does not. If an agent service changes
-under the same code, increment `revision` to refresh the agent's environment
-on the next request. Existing processes retain their original environment.
+These service instructions cover Orpheus v0.25.0. If you use file-based
+services with v0.24.0, follow the [core upgrade guide](https://github.com/orpheus-agents/orpheus/blob/v0.25.0/docs/services.md#upgrading)
+before replacing them. A new record gets a different UUID.
+
+`services` contains unique codes from **Settings → Services** in Orpheus Web.
+An unknown code prevents session creation. To pass an additional variable
+through `env_from`, set it on the worker and include its name in
+`HARNESS_ENV_ALLOWLIST` on both the Orpheus API and worker. Selecting a
+service does not extend this list.
+
+Changing either selection starts a new session. Reordering it does not.
+If the code stays the same, increment `revision` when the agent needs
+a fresh environment on the next request.
 
 After correcting an unknown profile, template or service, increase `revision`
 and reload workflows. Rejected input is retried under the new effective revision
@@ -312,10 +316,21 @@ To let it call Mattermost as well, add `mattermost` to `services`. For
 multiple bots, configure one service per bot and select the matching code.
 Changing the file service starts a new session on the next request.
 
-In Orpheus Web v0.16.0 or later, open **Settings → Services**. Create `mattermost` with
-the bot's server URL as its endpoint. Map `MATTERMOST_URL` to the endpoint
-and assign the `key` credential to `MATTERMOST_BOT_TOKEN`. Enter the bot
-token as its secret. The connector keeps its own direct bot access.
+In Orpheus Web v0.17.1, open **Settings → Services → Add service**.
+For older editors, use the API example below.
+
+1. Enter the name `Mattermost`, code `mattermost` and description
+   `File transfer for the assistant bot`.
+2. Set the endpoint to the bot's server URL. Choose **Direct** for this
+   example or configure **Broker** with Bearer authentication as shown below.
+3. Map `MATTERMOST_URL` to the endpoint. Under **Credentials**, click
+   **Add credential** for Direct. Bearer already has one row.
+4. Enter `MATTERMOST_BOT_TOKEN` in **ENV name**, paste the bot token in
+   **Secret** and click **Add service**.
+
+The connector reads its own token from the variable named by
+`mattermost.token_env`. The two tokens can differ but must authenticate
+the same bot on the same server.
 
 Without the editor, send an authenticated `POST /api/v1/services` to
 Orpheus with the following JSON. Substitute the endpoint and test
@@ -335,17 +350,34 @@ placeholder in your client. Never commit the bot token.
 ```
 
 Choose direct delivery to supply the bot token to the hooks. For broker
-delivery, [configure the HTTP broker](https://github.com/orpheus-agents/orpheus/blob/v0.24.0/docs/service-broker.md#setup)
+delivery, [configure the HTTP broker](https://github.com/orpheus-agents/orpheus/blob/v0.25.0/docs/service-broker.md#setup)
 and select Bearer authentication. In the JSON above, set `delivery` to
 `broker` and add `"broker": {"auth": "bearer"}`. Use the same `BROKER_ENCRYPTION_KEY` on
 the Orpheus API and broker. Keep it separate from the signing key shared
 by the worker and broker.
 
-Workflows continue to use codes. Upgrade the connector with Orpheus
-v0.24 because session and run responses now include service IDs.
-A database entry supersedes the file service with the same code. A running
-agent can retain the old token. Increase the workflow revision to start
-fresh if the agent needs the new credentials.
+**Planned token rotation.** This procedure requires two valid tokens for
+the same bot. Create an additional token and keep the original valid
+through verification. Check which file hooks, agents and connectors use
+the original. In this example only the hooks use the `mattermost` service.
+
+1. Before a drain or revision change, [finish interactive work](#reload-and-operation),
+   including pending retries. If several services or a service and `env_from`
+   set the same agent ENV, conflicting values prevent startup. In that case,
+   set `draining: true` on each affected workflow and reload to pause new
+   requests and retries. Wait for accepted runs and hooks to finish.
+2. Replace the secret in each affected file or agent service in Web.
+   For `env_from`, recreate all workers with the updated variable.
+3. For each connector using the token, update the variable named by
+   `mattermost.token_env` and recreate the container. In this repository's
+   Compose setup, edit `.env` and run `make start`.
+4. If the agent receives the token directly, increase `revision` for fresh
+   sessions. Once all copies agree, clear any drain set for rotation and
+   reload to resume requests and retries.
+5. Verify replies, file transfers and any agent access. Before revoking the
+   old token, wait for pending retries to settle and all affected runs, hooks
+   and deliveries to finish. Include uploads already in progress and runs
+   started by retries, which can reuse an agent with the old token.
 
 The `files` mapping has these defaults:
 
@@ -382,13 +414,25 @@ through a restart. Adding a connection or changing its URL/token reference also
 requires a restart; workflow policy changes on existing connections reload in place. Mount the directory when using containers so that atomic file
 replacement is visible inside the container.
 
+**Finish interactive work before a reload.** If runs can need clarification,
+pause automated triggers and ask users to hold new requests through the
+maintenance window. Keep the old workflow open for replies and pending
+retries with `draining: false`. Let retries settle and all resulting and
+active runs finish before changing `files.service`, increasing `revision`
+or enabling `draining`.
+
+A drain blocks clarifications. If a run still needs a reply, lift the drain
+on the old revision and let it finish before changing credentials. After
+an effective revision change, new replies cannot reach runs on the previous
+revision, even if a retry starts them after the reload.
+
 Pending submissions retry with their original workflow. Setting
-`draining: true` pauses those retries until submissions resume. When changing
-file services or credentials, keep the previous service definitions,
-credentials, worker variables and allowlist entries available through
-resumption. Retire them only after pending submissions have settled and
-all runs using them have finished final hooks and delivery. This includes
-runs that reference a worker token through `env_from` for direct delivery.
+`draining: true` pauses those retries until submissions resume.
+Keep the previous file service, agent services and credentials available.
+Preserve worker variables referenced by `env_from` and their allowlist entries.
+Retire these resources only after pending submissions have settled and all
+runs using them have finished their final hooks and delivery. Deleting a
+service revokes its broker tokens. Recreating the same code does not restore them.
 
 Before removing a workflow, set `draining: true` and wait for delivery to finish.
 Removing it stops admission and cancels active work. During `finalizing`, the
