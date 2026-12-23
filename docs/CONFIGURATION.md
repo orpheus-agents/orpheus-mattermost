@@ -359,19 +359,19 @@ by the worker and broker.
 **Planned token rotation.** Check which file hooks, agents and connectors
 use the token. In this example only the hooks use the `mattermost` service.
 
-1. If several services or a service and `env_from` set the same agent ENV,
-   pause submissions and retries before updating any copy. Let runs that
-   need clarification finish, set `draining: true` on each affected workflow
-   and [reload](#reload-and-operation). Wait for accepted runs and hooks to
-   finish. Conflicting values prevent startup.
+1. Before a drain or revision change, [finish interactive work](#reload-and-operation),
+   including pending retries. If several services or a service and `env_from`
+   set the same agent ENV, conflicting values prevent startup. In that case,
+   set `draining: true` on each affected workflow and reload to pause new
+   requests and retries. Wait for accepted runs and hooks to finish.
 2. Replace the secret in each affected file or agent service in Web.
    For `env_from`, recreate all workers with the updated variable.
 3. For each connector using the token, update the variable named by
    `mattermost.token_env` and recreate the container. In this repository's
    Compose setup, edit `.env` and run `make start`.
-4. If the agent receives the token directly, let runs that need clarification
-   finish and increase `revision` for fresh sessions. Once all copies agree,
-   clear any drain set for rotation and reload to resume requests and retries.
+4. If the agent receives the token directly, increase `revision` for fresh
+   sessions. Once all copies agree, clear any drain set for rotation and
+   reload to resume requests and retries.
 5. Verify replies, file transfers and any agent access. Before revoking the
    old token, wait for pending retries to settle and all affected runs, hooks
    and deliveries to finish. Include uploads already in progress and runs
@@ -412,10 +412,13 @@ through a restart. Adding a connection or changing its URL/token reference also
 requires a restart; workflow policy changes on existing connections reload in place. Mount the directory when using containers so that atomic file
 replacement is visible inside the container.
 
-Before switching `files.service`, increasing `revision` or enabling
-`draining`, let runs that need clarification finish. New user replies
-cannot reach a running agent during a drain or after the workflow's
-effective revision changes.
+**Finish interactive work before a reload.** If runs can need clarification,
+keep the current workflow active with `draining: false` until pending
+submissions settle and both existing runs and runs started by those retries
+finish. Only then change `files.service`, increase `revision` or enable
+`draining`. A drain blocks clarifications. After an effective revision
+change, new replies cannot reach runs on the previous revision, even if a
+retry starts them after the reload.
 
 Pending submissions retry with their original workflow. Setting
 `draining: true` pauses those retries until submissions resume.
