@@ -145,6 +145,10 @@ func hookOutput(s conversation.Session, r conversation.Run, env conversation.Env
 		return attachments.Output{Files: []attachments.Artifact{}}, nil
 	}
 	for _, h := range r.Hooks {
+		// Retirement skips export when the guest cannot be stopped.
+		if env.Render.Version >= 5 && r.Status == "cancelled" && h.Name == "after_run" && h.Status == "skipped" {
+			return attachments.Output{Files: []attachments.Artifact{}}, nil
+		}
 		if h.Name == "after_run" && h.Status == "completed" && h.Completeness == "complete" {
 			var o attachments.Output
 			if len(h.Output) > 16<<10 || json.Unmarshal([]byte(h.Output), &o) != nil {

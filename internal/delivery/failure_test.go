@@ -16,12 +16,15 @@ func TestFailureQuotesErrorMessage(t *testing.T) {
 		{"empty", "failed", "", "", "Run failed (harness_failed)."},
 		{"whitespace", "failed", "", " \t\n", "Run failed (harness_failed)."},
 		{"cancelled", "cancelled", "", "ignored", "Run cancelled."},
+		{"timeout", "cancelled", "run_timeout", "ignored", "Run cancelled because the time limit was reached."},
+		{"user request", "cancelled", "user_request", "ignored", "Run cancelled on request."},
+		{"unknown", "cancelled", "other", "ignored", "Run cancelled."},
 		{"token limit", "cancelled", "token_limit", "ignored", "Token limit reached. Start a new thread to continue."},
 		{"completed", "completed", "", "ignored", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			run := conversation.Run{Status: tc.status, StopReason: tc.stop, Error: "harness_failed", ErrorMessage: tc.message}
-			if got := Failure(run, conversation.Render{Version: 4}); got != tc.want {
+			if got := Failure(run, conversation.Render{Version: 5}); got != tc.want {
 				t.Fatalf("got %q, want %q", got, tc.want)
 			}
 		})
