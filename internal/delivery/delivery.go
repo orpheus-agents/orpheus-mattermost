@@ -346,6 +346,14 @@ func Failure(r conversation.Run, render conversation.Render) string {
 		return "Token limit reached. Start a new thread to continue."
 	}
 	if r.Status == "cancelled" {
+		if render.Version >= 5 {
+			switch r.StopReason {
+			case "run_timeout":
+				return "Run cancelled because the time limit was reached."
+			case "user_request":
+				return "Run cancelled on request."
+			}
+		}
 		return "Run cancelled."
 	}
 	if r.Status == "failed" {

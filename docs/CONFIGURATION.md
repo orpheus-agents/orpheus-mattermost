@@ -110,14 +110,17 @@ disabled. Check `GET /api/v4/users/{human-user-id}` with the connector token bef
 deployment; do not infer availability from the bot's own profile. If email is
 absent, the agent must not guess the schedule owner.
 
-New inputs use renderer version 4. After accepting them, do not roll back to a
-connector that only recognizes versions 1–3: it can treat those triggers as new
-and submit duplicate runs. Roll forward with a fix that recognizes version 4.
+New inputs use renderer version 5. Rolling back to a version 4 connector
+stops reconciliation of threads with version 5 inputs. The connector reports
+`foreign input in owned Orpheus session` before it can replay receipts or
+accept later messages. Deploy an image that reads version 5 to resume processing.
+
+Cancellation notices distinguish timeouts, stop requests and token limits.
+A missing or unknown reason produces `Run cancelled.`
 
 For new runs, failure notices include the error message returned by Orpheus as a
 Markdown quote after `Run failed (<code>).` Multiline messages keep every line
-inside the quote. Empty messages add no quote. Cancelled runs and token-limit
-notices retain their own wording. Runs accepted with an earlier renderer retain
+inside the quote. Empty messages add no quote. Runs accepted with an earlier renderer retain
 their original notice text so replay does not conflict with existing receipts.
 
 ## Workflow front matter

@@ -119,7 +119,11 @@ A lost upload response can leave an unused file on the server.
 
 If hook output is unavailable or an uploaded file has disappeared, the connector
 publishes one durable `attachments_failed` notice and delivers the available text.
-It does not read sandbox manifests, rerun export, reupload files, or manage sandbox
+When Orpheus explicitly skips export on cancellation, renderer 5 omits the
+attachment failure notice. The connector still delivers available answers,
+enabled progress messages and the cancellation notice.
+
+The connector does not read sandbox manifests, rerun export, reupload files, or manage sandbox
 pauses through SDK. Ordinary publication retries still use verified receipts and
 available file IDs. The next run gets a new outbox.
 
