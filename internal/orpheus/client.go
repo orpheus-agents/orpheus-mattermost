@@ -140,8 +140,9 @@ func (c *Client) sessions(ctx context.Context, params *api.ListSessionsParams) (
 	return result, nil
 }
 
-func (c *Client) listSessions(ctx context.Context, params *api.ListSessionsParams) ([]api.Session, error) {
-	var result []api.Session
+func (c *Client) listSessions(ctx context.Context, params *api.ListSessionsParams) ([]api.SessionListItem, error) {
+	params.Exclude = &[]api.SessionExclude{api.ConfigurationAgentInstructions, api.ConfigurationHooks, api.FinalMessage}
+	var result []api.SessionListItem
 	seen := map[string]bool{}
 	for {
 		p, err := decode[api.SessionPage](c.api.ListSessions(ctx, params)) //nolint:bodyclose // decode owns and closes the response body.

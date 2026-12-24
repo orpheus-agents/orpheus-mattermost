@@ -28,6 +28,13 @@ func TestPaginationBeyond200Items(t *testing.T) {
 			pages := 0
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				pages++
+				if kind == "sessions" || kind == "discovery" || kind == "active" {
+					if !slices.Equal(r.URL.Query()["exclude"], []string{"configuration.agent.instructions,configuration.hooks,final_message"}) {
+						t.Error("unexpected session exclusions", r.URL.RawQuery)
+					}
+				} else if r.URL.Query().Has("exclude") {
+					t.Error("unexpected exclusion on run or history page", r.URL.RawQuery)
+				}
 				offset := 0
 				if cursor := r.URL.Query().Get("cursor"); cursor != "" {
 					var err error
@@ -77,8 +84,8 @@ func TestPaginationBeyond200Items(t *testing.T) {
 				items, e := client.Sessions(t.Context(), "mattermost/assistant", "")
 				err = e
 				for i, item := range items {
-					if item.AllowMultipleRuns != (i%2 == 0) {
-						t.Fatal("session run policy was not preserved", i, item.AllowMultipleRuns)
+					if item.MaxTokens != 100 || item.AllowMultipleRuns != (i%2 == 0) {
+						t.Fatal("session limits or run policy changed", i, item.MaxTokens, item.AllowMultipleRuns)
 					}
 					ids = append(ids, item.ID)
 				}
