@@ -3,12 +3,15 @@ package service
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/orpheus-agents/orpheus-mattermost/internal/agentbox"
@@ -111,7 +114,7 @@ func TestWorkflowConnectionsDiscoverIdentityAndKeepRoutesSeparate(t *testing.T) 
 	invalid := cfg
 	invalid.Workflows = slices.Clone(cfg.Workflows)
 	invalid.Workflows[0].Mattermost.BaseURL = "https://other.example.com"
-	if err := manager.reload(invalid); err == nil {
+	if err := manager.reload(t.Context(), invalid, false); err == nil {
 		t.Fatal("new transport reloaded")
 	}
 	for _, c := range manager.connections {
@@ -121,7 +124,7 @@ func TestWorkflowConnectionsDiscoverIdentityAndKeepRoutesSeparate(t *testing.T) 
 	}
 	removed := cfg
 	removed.Workflows = cfg.Workflows[:1]
-	if err := manager.reload(removed); err != nil {
+	if err := manager.reload(t.Context(), removed, false); err != nil {
 		t.Fatal(err)
 	}
 	for endpoint, c := range manager.connections {
@@ -138,7 +141,7 @@ func TestManagerShutdownStopsAllConnections(t *testing.T) {
 	engine.MM = runtimeSource{source, key.Channel}
 	// The run has no new triggers, so shutdown is driven solely by the context.
 	source.posts = nil
-	manager := &Manager{connections: map[config.Endpoint]connection{{BaseURL: "https://chat.example.com"}: {runtime: &Runtime{Engine: engine}}}}
+	manager := &Manager{API: &fakeAPI{}, connections: map[config.Endpoint]connection{{BaseURL: "https://chat.example.com"}: {runtime: &Runtime{Engine: engine}}}}
 	done := make(chan error, 1)
 	go func() { done <- manager.Run(ctx) }()
 	cancel()
@@ -150,4 +153,160 @@ func TestManagerShutdownStopsAllConnections(t *testing.T) {
 	case <-time.After(3 * time.Second):
 		t.Fatal("manager did not stop child runtime")
 	}
+}
+
+type checkingAPI struct {
+	API
+	check func([]config.Workflow) (bool, error)
+}
+
+func (a checkingAPI) CheckWorkflows(_ context.Context, w []config.Workflow) (bool, error) {
+	return a.check(w)
+}
+
+func TestManagerRejectsInvalidConfigurationBeforeRunning(t *testing.T) {
+	bad := errors.New("bad selection")
+	m := Manager{API: checkingAPI{check: func([]config.Workflow) (bool, error) { return false, bad }}, connections: map[config.Endpoint]connection{{}: {}}}
+	if err := m.Run(t.Context()); !errors.Is(err, bad) {
+		t.Fatal(err)
+	}
+}
+
+func TestManagerWaitsForCatalog(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		for _, recoverCatalog := range []bool{false, true} {
+			ctx, cancel := context.WithCancel(t.Context())
+			var calls atomic.Int32
+			ch := make(chan config.Config, 1)
+			m := Manager{Logger: slog.New(slog.DiscardHandler), Reload: ch, API: checkingAPI{check: func([]config.Workflow) (bool, error) {
+				if calls.Add(1) == 1 {
+					return true, errors.New("offline")
+				}
+				return false, nil
+			}}}
+			done := make(chan error, 1)
+			go func() { done <- m.Run(ctx) }()
+			synctest.Wait()
+			if calls.Load() != 1 {
+				t.Fatal(calls.Load())
+			}
+			if recoverCatalog {
+				time.Sleep(5 * time.Second)
+				synctest.Wait()
+				ch <- config.Config{}
+				synctest.Wait()
+				if calls.Load() != 3 || len(ch) != 0 {
+					t.Fatal("did not start after recovery", calls.Load())
+				}
+			}
+			cancel()
+			if err := <-done; err != nil {
+				t.Fatal(err)
+			}
+			if !recoverCatalog && calls.Load() != 1 {
+				t.Fatal("retried after cancellation")
+			}
+		}
+	})
+}
+
+func TestManagerReloadChecksEveryConnectionBeforeDelivery(t *testing.T) {
+	a, b := config.Endpoint{TokenEnv: "A"}, config.Endpoint{TokenEnv: "B"}
+	cfg := config.Config{Workflows: []config.Workflow{{ID: "one", Mattermost: a, Profile: "old"}, {ID: "two", Mattermost: b, Profile: "old"}}}
+	next := cfg
+	next.Workflows = slices.Clone(cfg.Workflows)
+	next.Workflows[1].Profile = "new"
+	m := Manager{Config: cfg, connections: map[config.Endpoint]connection{a: {runtime: &Runtime{}, reload: make(chan config.Config, 1)}, b: {runtime: &Runtime{}, reload: make(chan config.Config, 1)}}}
+	for _, temporary := range []bool{false, true} {
+		m.API = checkingAPI{check: func(workflows []config.Workflow) (bool, error) {
+			if len(workflows) != 2 || workflows[1].Profile != "new" {
+				t.Fatal(workflows)
+			}
+			return temporary, errors.New("unavailable")
+		}}
+		if err := m.reload(t.Context(), next, false); err == nil || len(m.connections[a].reload) != 0 || len(m.connections[b].reload) != 0 || m.Config.Workflows[1].Profile != "old" {
+			t.Fatal("partial reload", err)
+		}
+	}
+	m.API = &fakeAPI{}
+	if err := m.reload(t.Context(), next, false); err != nil || len(m.connections[a].reload) != 1 || (<-m.connections[b].reload).Workflows[0].Profile != "new" {
+		t.Fatal("reload failed", err)
+	}
+}
+
+func TestReloadWhileWaitingForCatalog(t *testing.T) {
+	endpoint := config.Endpoint{TokenEnv: "A"}
+	configFor := func(profile string) config.Config {
+		return config.Config{Workflows: []config.Workflow{{ID: "one", Mattermost: endpoint, Profile: profile, MaxPostChars: 4000}}}
+	}
+	engine := &Engine{Config: configFor("old"), MaxPostChars: 3000}
+	ch := make(chan config.Config, 2)
+	ch <- configFor("wrong")
+	ch <- configFor("fixed")
+	var checked []string
+	m := Manager{Config: engine.Config, Logger: slog.New(slog.DiscardHandler), Reload: ch,
+		connections: map[config.Endpoint]connection{endpoint: {runtime: &Runtime{Engine: engine}, reload: make(chan config.Config, 1)}},
+		API: checkingAPI{check: func(w []config.Workflow) (bool, error) {
+			if engine.Config.Workflows[0].Profile != "old" {
+				t.Fatal("unvalidated config installed")
+			}
+			checked = append(checked, w[0].Profile)
+			switch w[0].Profile {
+			case "old":
+				return true, errors.New("offline")
+			case "wrong":
+				return false, errors.New("incompatible")
+			default:
+				return false, nil
+			}
+		}}}
+	other := config.Endpoint{TokenEnv: "B"}
+	m.Config.Workflows = append(m.Config.Workflows, config.Workflow{ID: "two", Mattermost: other, Profile: "old"})
+	removed := &Runtime{Engine: &Engine{SourceID: "removed"}}
+	m.connections[other] = connection{runtime: removed, reload: make(chan config.Config, 1)}
+	handler := m.Handler()
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	if err := m.awaitCatalog(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(checked, []string{"old", "wrong", "fixed"}) || m.Config.Workflows[0].Profile != "fixed" || engine.Config.Workflows[0].Profile != "fixed" || engine.Config.Workflows[0].MaxPostChars != 3000 || len(m.connections[endpoint].reload) != 0 {
+		t.Fatal("startup selection", checked)
+	}
+	if !removed.skipped.Load() {
+		t.Fatal("removed connection should never run")
+	}
+	m.connections[endpoint].runtime.ready.Store(true)
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, httptest.NewRequest("GET", "/readyz", nil))
+	if rec.Code != 200 {
+		t.Fatal("removed connection blocked readiness")
+	}
+	rec = httptest.NewRecorder()
+	handler.ServeHTTP(rec, httptest.NewRequest("GET", "/metrics", nil))
+	if strings.Contains(rec.Body.String(), `source="removed"`) {
+		t.Fatal("removed connection still exported")
+	}
+}
+
+func TestStartupChecksQueuedReplacementBeforeReturning(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ch := make(chan config.Config, 1)
+		calls := 0
+		m := Manager{Logger: slog.New(slog.DiscardHandler), Reload: ch, API: checkingAPI{check: func([]config.Workflow) (bool, error) {
+			calls++
+			switch calls {
+			case 1:
+				return true, errors.New("offline")
+			case 2:
+				ch <- config.Config{}
+				return false, errors.New("missing profile")
+			default:
+				return false, nil
+			}
+		}}}
+		if err := m.awaitCatalog(t.Context()); err != nil || calls != 3 || len(ch) > 0 {
+			t.Fatal(err, calls)
+		}
+	})
 }

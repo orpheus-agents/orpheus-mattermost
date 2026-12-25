@@ -47,6 +47,9 @@ func Code(err error) string {
 	return ""
 }
 func New(c config.Config, token string) (*Client, error) {
+	if strings.TrimSpace(token) == "" || strings.IndexFunc(token, func(r rune) bool { return r < 0x20 || r == 0x7f }) >= 0 {
+		return nil, errors.New("invalid ORPHEUS_API_KEY for bearer authorization")
+	}
 	editor := api.WithRequestEditorFn(func(_ context.Context, r *http.Request) error {
 		r.Header.Set("Authorization", "Bearer "+token)
 		return nil

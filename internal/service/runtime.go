@@ -46,6 +46,7 @@ type Runtime struct {
 	Engine                                         *Engine
 	Logger                                         *slog.Logger
 	Reload                                         <-chan config.Config
+	skipped                                        atomic.Bool // Removed by a reload before startup. Never runs or contributes to readiness.
 	ready                                          atomic.Bool
 	cycles, failures, reconnects, retries          atomic.Uint64
 	cycleNanos, lastSuccess, replayLag, activeRuns atomic.Int64

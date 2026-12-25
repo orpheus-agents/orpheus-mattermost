@@ -9,6 +9,18 @@ offline. `serve` also resolves credentials and checks bot identity and the serve
 post-size limit. Unknown YAML fields, duplicate keys, invalid types, duplicate
 workflow IDs, and overlapping routes are errors.
 
+Before starting any reconciliation, `serve` checks each workflow's profile and
+sandbox template against Orpheus v0.28.0 or later. Each `profile_by_tag` entry
+uses its own template or inherits the workflow's `sandbox_template`. The profile,
+its account and the template must be active. The template must support the
+profile's harness. A configuration error stops the entire process and lists
+the affected workflows and tags. During a temporary catalog outage the process
+stays live but unready and retries after five seconds. Each pass looks up each
+distinct profile and template pair once, with up to four concurrent requests.
+Certificate verification failures require operator action and stop startup. A valid `SIGHUP` reload can replace
+the configuration during this wait. Connections omitted from the accepted
+startup configuration stay stopped. Adding them later requires a restart.
+
 ## Application environment
 
 | Variable | Default | Purpose |
@@ -20,7 +32,7 @@ workflow IDs, and overlapping routes are errors.
 | `AUTO_CONTINUE_FROM` | Required for implicit continuation | Fixed UTC RFC3339 time when the installation first enables implicit continuation |
 | `WORKFLOWS_DIR` | `workflows` | Directory of workflow Markdown files |
 | `LISTEN_ADDR` | `:8080` | Health/readiness/metrics listener |
-| `HTTP_TIMEOUT` | `30s` | API request timeout |
+| `HTTP_TIMEOUT` | `30s` | Timeout for each API request and for the entire workflow catalog check |
 | `MAX_REQUEST_BYTES` | `1048576` | Orpheus request budget, 4096–1048576 bytes |
 | `MAX_PARALLEL_THREADS` | `8` | Concurrent thread reconciliations per connection, 1–128 |
 
@@ -434,7 +446,7 @@ image viewing path as images in the main thread.
 
 ## Reload and operation
 
-`SIGHUP` reloads the workflow directory atomically. A bad file leaves the active
+`SIGHUP` reloads the workflow directory atomically. A bad file, incompatible selection or unavailable catalog leaves the active
 configuration intact. Process ENV settings and credentials should be changed
 through a restart. Adding a connection or changing its URL/token reference also
 requires a restart; workflow policy changes on existing connections reload in place. Mount the directory when using containers so that atomic file
