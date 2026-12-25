@@ -257,6 +257,13 @@ strings, `null`, and containers without meaningful values do not count. IDs,
 colors, timestamps, decorative icons, field layout flags, action integration
 metadata, and unknown card properties do not count on their own.
 
+The empty-value rule applies to the JSON the connector receives in
+`props.attachments`. Mattermost incoming webhooks convert non-null field values
+to strings before delivery. An empty array becomes `"[]"` and an empty object
+becomes `"map[]"`. Both count as text. To leave a field without content, omit
+its `value` or send `null`.
+[Mattermost webhook attachment processing](https://github.com/mattermost/mattermost/blob/c04cbd5d33c04daac7c733f997586e9df5b7b07f/server/channels/app/slack.go#L28-L39)
+
 A card-only post can start a channel session when `start_on_mention` is `false`.
 For cards from external bots or webhooks, include the author ID in
 `trigger_bot_ids`. After a card has been accepted as input, edits to the same
