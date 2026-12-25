@@ -269,3 +269,25 @@ func TestReloadWhileWaitingForCatalog(t *testing.T) {
 		t.Fatal("startup selection", checked)
 	}
 }
+
+func TestStartupChecksQueuedReplacementBeforeReturning(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ch := make(chan config.Config, 1)
+		calls := 0
+		m := Manager{Logger: slog.New(slog.DiscardHandler), Reload: ch, API: checkingAPI{check: func([]config.Workflow) (bool, error) {
+			calls++
+			switch calls {
+			case 1:
+				return true, errors.New("offline")
+			case 2:
+				ch <- config.Config{}
+				return false, errors.New("missing profile")
+			default:
+				return false, nil
+			}
+		}}}
+		if err := m.awaitCatalog(t.Context()); err != nil || calls != 3 || len(ch) > 0 {
+			t.Fatal(err, calls)
+		}
+	})
+}

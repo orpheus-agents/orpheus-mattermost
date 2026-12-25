@@ -115,11 +115,29 @@ func (m *Manager) Run(ctx context.Context) error {
 
 // A corrected configuration can unblock startup without restarting the process.
 func (m *Manager) awaitCatalog(ctx context.Context) error {
+	accept := func(cfg config.Config) bool {
+		if err := m.reload(ctx, cfg, true); err != nil {
+			m.Logger.Error("configuration reload rejected", "reason", err.Error())
+			return false
+		}
+		return true
+	}
 retryCatalog:
 	for ctx.Err() == nil {
 		retry, err := m.API.CheckWorkflows(ctx, m.Config.Workflows)
 		if !retry {
-			return err
+			// A replacement may have arrived while the original pass was in flight.
+			for ctx.Err() == nil {
+				select {
+				case cfg := <-m.Reload:
+					if accept(cfg) {
+						return nil
+					}
+				default:
+					return err
+				}
+			}
+			return ctx.Err()
 		}
 		m.Logger.Warn("waiting for Orpheus catalogs", "error", err)
 		retryAt := time.After(5 * time.Second)
@@ -130,11 +148,9 @@ retryCatalog:
 			case <-retryAt:
 				continue retryCatalog
 			case cfg := <-m.Reload:
-				if err := m.reload(ctx, cfg, true); err != nil {
-					m.Logger.Error("configuration reload rejected", "reason", err.Error())
-					continue
+				if accept(cfg) {
+					return nil
 				}
-				return nil
 			}
 		}
 	}
