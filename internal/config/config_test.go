@@ -142,6 +142,8 @@ func TestWorkflowTriggerNames(t *testing.T) {
 func TestInvalidEnvironment(t *testing.T) {
 	for _, change := range []map[string]string{
 		{"ORPHEUS_BASE_URL": "https://user:private-token@example.com"},
+		{"ORPHEUS_BASE_URL": "https://example.org:65536"},
+		{"ORPHEUS_BASE_URL": "http://example.org:0"},
 		{"HTTP_TIMEOUT": "private-token"}, {"HTTP_TIMEOUT": "0s"},
 		{"MAX_REQUEST_BYTES": "private-token"}, {"MAX_REQUEST_BYTES": "0"},
 		{"MAX_PARALLEL_THREADS": "129"}, {"WORKFLOWS_DIR": ""},

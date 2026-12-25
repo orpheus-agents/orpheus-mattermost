@@ -268,7 +268,14 @@ func parseProfileTags(node *yaml.Node) (map[string]TagTarget, error) {
 }
 func validURL(raw string) bool {
 	u, e := url.Parse(raw)
-	return e == nil && (u.Scheme == "https" || u.Scheme == "http") && u.Host != "" && u.User == nil && u.RawQuery == "" && u.Fragment == ""
+	if e != nil || u.Hostname() == "" || (u.Scheme != "https" && u.Scheme != "http") || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+		return false
+	}
+	if u.Port() == "" {
+		return !strings.HasSuffix(u.Host, ":")
+	}
+	port, err := strconv.ParseUint(u.Port(), 10, 16)
+	return err == nil && port > 0
 }
 func (c *Config) validate() error {
 	_, port, err := net.SplitHostPort(c.Listen)
@@ -280,7 +287,7 @@ func (c *Config) validate() error {
 		return errors.New("LISTEN_ADDR must contain a valid TCP port")
 	}
 	if !validURL(c.Orpheus.BaseURL) {
-		return errors.New("API URLs must be absolute HTTP(S) URLs without credentials, query or fragment")
+		return errors.New("ORPHEUS_BASE_URL must be an absolute HTTP(S) URL with a valid host and port and no credentials, query or fragment")
 	}
 	if c.AgentBoxAPIURL != "" && !validURL(c.AgentBoxAPIURL) {
 		return errors.New("invalid AgentBox API URL")

@@ -260,3 +260,12 @@ func TestCatalogSchemeMismatch(t *testing.T) {
 		t.Fatal(retry, err)
 	}
 }
+
+func TestCatalogCredentials(t *testing.T) {
+	for _, key := range []string{"private-token\n", "private-token\r", "private-token\x7f", " "} {
+		_, err := New(config.Config{}, key)
+		if err == nil || !strings.Contains(err.Error(), "ORPHEUS_API_KEY") || strings.Contains(err.Error(), "private-token") {
+			t.Fatal(err)
+		}
+	}
+}
