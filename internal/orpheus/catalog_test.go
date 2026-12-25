@@ -2,10 +2,13 @@ package orpheus
 
 import (
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"syscall"
 	"testing"
+	"testing/iotest"
 
 	"github.com/orpheus-agents/orpheus-mattermost/internal/config"
 )
@@ -90,5 +93,27 @@ func TestCatalogUnavailability(t *testing.T) {
 		if retry != want || err == nil || strings.Contains(err.Error(), "private") || !strings.Contains(err.Error(), fmt.Sprint(status)) {
 			t.Fatal(status, retry, err)
 		}
+	}
+}
+
+// A connection reset after HTTP 200 is a transport failure, even though
+// the client wraps the read error in a catalog response error.
+type resetCatalogBody struct{}
+
+func (resetCatalogBody) Do(*http.Request) (*http.Response, error) {
+	return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(iotest.ErrReader(syscall.ECONNRESET))}, nil
+}
+
+func TestCatalogConnectionResetAfterHeaders(t *testing.T) {
+	c := catalogClient(t, 200)
+	original := c.api.Client
+	c.api.Client = resetCatalogBody{}
+	workflows := []config.Workflow{{ID: "bot", Profile: "default", SandboxTemplate: "base"}}
+	if retry, err := c.CheckWorkflows(t.Context(), workflows); err == nil || !retry {
+		t.Fatal("expected retry", err)
+	}
+	c.api.Client = original
+	if retry, err := c.CheckWorkflows(t.Context(), workflows); err != nil || retry {
+		t.Fatal("expected recovery", err)
 	}
 }

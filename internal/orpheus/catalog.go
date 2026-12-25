@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"net"
 	"net/http"
 	"slices"
 
@@ -56,7 +57,9 @@ func catalogFailure(err error) (reason string, retry bool) {
 	}
 	if response, ok := errors.AsType[*api.CatalogResponseError](err); ok {
 		status := response.StatusCode
-		return response.Error(), status >= 500 || status == http.StatusRequestTimeout || status == http.StatusTooManyRequests || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, io.ErrUnexpectedEOF)
+		_, networkError := errors.AsType[net.Error](err)
+		return response.Error(), networkError || errors.Is(err, io.ErrUnexpectedEOF) ||
+			status >= 500 || status == http.StatusRequestTimeout || status == http.StatusTooManyRequests
 	}
 	return "Orpheus catalog unavailable", true
 }
