@@ -6,7 +6,6 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
-	"io"
 	"maps"
 	"net/http"
 	"slices"
@@ -22,11 +21,19 @@ func (c *Client) CheckWorkflows(ctx context.Context, workflows []config.Workflow
 	defer cancel()
 	var failures []error
 	permanent := false
+	type selection struct{ profile, template string }
+	results := make(map[selection]error)
 	check := func(id, source, profile, template string) {
 		if ctx.Err() != nil {
 			return
 		}
-		if err := c.api.ValidateProfileTemplate(ctx, profile, template); err != nil {
+		key := selection{profile, template}
+		err, known := results[key]
+		if !known {
+			err = c.api.ValidateProfileTemplate(ctx, profile, template)
+			results[key] = err
+		}
+		if err != nil {
 			reason, temporary := catalogFailure(err)
 			permanent = permanent || !temporary
 			failures = append(failures, fmt.Errorf("workflow %q: %s: profile %q, template %q: %s", id, source, profile, template, reason))
@@ -65,7 +72,7 @@ func catalogFailure(err error) (reason string, retry bool) {
 			// reads, but fail on complete, malformed catalog responses.
 			_, syntax := errors.AsType[*jsontext.SyntacticError](err)
 			_, semantic := errors.AsType[*json.SemanticError](err)
-			return response.Error(), errors.Is(err, io.ErrUnexpectedEOF) || (!syntax && !semantic)
+			return response.Error(), !syntax && !semantic
 		}
 		return response.Error(), status >= 500 || status == http.StatusRequestTimeout || status == http.StatusTooManyRequests
 	}

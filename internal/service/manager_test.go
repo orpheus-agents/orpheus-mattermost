@@ -114,7 +114,7 @@ func TestWorkflowConnectionsDiscoverIdentityAndKeepRoutesSeparate(t *testing.T) 
 	invalid := cfg
 	invalid.Workflows = slices.Clone(cfg.Workflows)
 	invalid.Workflows[0].Mattermost.BaseURL = "https://other.example.com"
-	if err := manager.reload(t.Context(), invalid); err == nil {
+	if err := manager.reload(t.Context(), invalid, false); err == nil {
 		t.Fatal("new transport reloaded")
 	}
 	for _, c := range manager.connections {
@@ -124,7 +124,7 @@ func TestWorkflowConnectionsDiscoverIdentityAndKeepRoutesSeparate(t *testing.T) 
 	}
 	removed := cfg
 	removed.Workflows = cfg.Workflows[:1]
-	if err := manager.reload(t.Context(), removed); err != nil {
+	if err := manager.reload(t.Context(), removed, false); err != nil {
 		t.Fatal(err)
 	}
 	for endpoint, c := range manager.connections {
@@ -191,8 +191,9 @@ func TestManagerWaitsForCatalog(t *testing.T) {
 				t.Fatal(calls.Load())
 			}
 			if recoverCatalog {
-				ch <- config.Config{}
 				time.Sleep(5 * time.Second)
+				synctest.Wait()
+				ch <- config.Config{}
 				synctest.Wait()
 				if calls.Load() != 3 || len(ch) != 0 {
 					t.Fatal("did not start after recovery", calls.Load())
@@ -223,12 +224,48 @@ func TestManagerReloadChecksEveryConnectionBeforeDelivery(t *testing.T) {
 			}
 			return temporary, errors.New("unavailable")
 		}}
-		if err := m.reload(t.Context(), next); err == nil || len(m.connections[a].reload) != 0 || len(m.connections[b].reload) != 0 || m.Config.Workflows[1].Profile != "old" {
+		if err := m.reload(t.Context(), next, false); err == nil || len(m.connections[a].reload) != 0 || len(m.connections[b].reload) != 0 || m.Config.Workflows[1].Profile != "old" {
 			t.Fatal("partial reload", err)
 		}
 	}
 	m.API = &fakeAPI{}
-	if err := m.reload(t.Context(), next); err != nil || len(m.connections[a].reload) != 1 || (<-m.connections[b].reload).Workflows[0].Profile != "new" {
+	if err := m.reload(t.Context(), next, false); err != nil || len(m.connections[a].reload) != 1 || (<-m.connections[b].reload).Workflows[0].Profile != "new" {
 		t.Fatal("reload failed", err)
+	}
+}
+
+func TestReloadWhileWaitingForCatalog(t *testing.T) {
+	endpoint := config.Endpoint{TokenEnv: "A"}
+	configFor := func(profile string) config.Config {
+		return config.Config{Workflows: []config.Workflow{{ID: "one", Mattermost: endpoint, Profile: profile, MaxPostChars: 4000}}}
+	}
+	engine := &Engine{Config: configFor("old"), MaxPostChars: 3000}
+	ch := make(chan config.Config, 2)
+	ch <- configFor("wrong")
+	ch <- configFor("fixed")
+	var checked []string
+	m := Manager{Config: engine.Config, Logger: slog.New(slog.DiscardHandler), Reload: ch,
+		connections: map[config.Endpoint]connection{endpoint: {runtime: &Runtime{Engine: engine}, reload: make(chan config.Config, 1)}},
+		API: checkingAPI{check: func(w []config.Workflow) (bool, error) {
+			if engine.Config.Workflows[0].Profile != "old" {
+				t.Fatal("unvalidated config installed")
+			}
+			checked = append(checked, w[0].Profile)
+			switch w[0].Profile {
+			case "old":
+				return true, errors.New("offline")
+			case "wrong":
+				return false, errors.New("incompatible")
+			default:
+				return false, nil
+			}
+		}}}
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	if err := m.awaitCatalog(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(checked, []string{"old", "wrong", "old", "fixed"}) || m.Config.Workflows[0].Profile != "fixed" || engine.Config.Workflows[0].Profile != "fixed" || engine.Config.Workflows[0].MaxPostChars != 3000 || len(m.connections[endpoint].reload) != 0 {
+		t.Fatal("startup selection", checked)
 	}
 }

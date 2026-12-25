@@ -87,23 +87,10 @@ func (m *Manager) Handler() http.Handler {
 func (m *Manager) Run(ctx context.Context) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	for {
-		retry, err := m.API.CheckWorkflows(ctx, m.Config.Workflows)
-		if ctx.Err() != nil {
-			return nil
-		}
-		if err == nil {
-			break
-		}
-		if !retry {
-			return err
-		}
-		m.Logger.Warn("waiting for Orpheus catalogs", "error", err)
-		select {
-		case <-ctx.Done():
-			return nil
-		case <-time.After(5 * time.Second):
-		}
+	if err := m.awaitCatalog(ctx); ctx.Err() != nil {
+		return nil
+	} else if err != nil {
+		return err
 	}
 	var wg sync.WaitGroup
 	done := make(chan error, len(m.connections))
@@ -119,13 +106,37 @@ func (m *Manager) Run(ctx context.Context) error {
 			cancel()
 			return err
 		case cfg := <-m.Reload:
-			if err := m.reload(ctx, cfg); err != nil {
+			if err := m.reload(ctx, cfg, false); err != nil {
 				m.Logger.Error("configuration reload rejected", "reason", err.Error())
 			}
 		}
 	}
 }
-func (m *Manager) reload(ctx context.Context, cfg config.Config) error {
+
+// A corrected configuration can unblock startup without restarting the process.
+func (m *Manager) awaitCatalog(ctx context.Context) error {
+	for ctx.Err() == nil {
+		retry, err := m.API.CheckWorkflows(ctx, m.Config.Workflows)
+		if !retry {
+			return err
+		}
+		m.Logger.Warn("waiting for Orpheus catalogs", "error", err)
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(5 * time.Second):
+		case cfg := <-m.Reload:
+			if err := m.reload(ctx, cfg, true); err == nil {
+				return nil
+			} else {
+				m.Logger.Error("configuration reload rejected", "reason", err.Error())
+			}
+		}
+	}
+	return ctx.Err()
+}
+
+func (m *Manager) reload(ctx context.Context, cfg config.Config, starting bool) error {
 	if !reloadCompatible(m.Config, cfg) {
 		return errors.New("process settings require restart")
 	}
@@ -149,7 +160,14 @@ func (m *Manager) reload(ctx context.Context, cfg config.Config) error {
 			group = cfg
 			group.Workflows = nil
 		}
-		c.reload <- group
+		if starting {
+			// Install the validated selection before Runtime.Run can reconcile any work.
+			engine := c.runtime.Engine
+			engine.limitPosts(&group)
+			engine.Config = group
+		} else {
+			c.reload <- group
+		}
 	}
 	m.Config = cfg
 	return nil

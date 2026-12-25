@@ -173,16 +173,38 @@ func TestCatalogPassTimeout(t *testing.T) {
 type catalogBody string
 
 func (body catalogBody) Do(*http.Request) (*http.Response, error) {
-	return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(string(body)))}, nil
+	return &http.Response{StatusCode: http.StatusOK, ContentLength: int64(len(body)), Body: io.NopCloser(strings.NewReader(string(body)))}, nil
 }
 
 func TestMalformedCatalog(t *testing.T) {
 	c := catalogClient(t, 200)
-	for body, wantRetry := range map[catalogBody]bool{`{"items":{}}`: false, `<html>`: false, `{}`: false, `{"items":[`: true} {
+	for body, wantRetry := range map[catalogBody]bool{`{"items":{}}`: false, `<html>`: false, `{}`: false, `{"items":[`: false, "": false} {
 		c.api.Client = body
 		retry, err := c.CheckWorkflows(t.Context(), []config.Workflow{{ID: "bot", Profile: "default", SandboxTemplate: "base"}})
 		if err == nil || retry != wantRetry {
 			t.Error(body, err, retry)
+		}
+	}
+}
+
+type countingCatalog struct {
+	client *http.Client
+	calls  int
+}
+
+func (c *countingCatalog) Do(r *http.Request) (*http.Response, error) {
+	c.calls++
+	return c.client.Do(r)
+}
+
+func TestCatalogReusesPairsOnlyWithinOnePass(t *testing.T) {
+	c := catalogClient(t, 200)
+	counter := &countingCatalog{client: http.DefaultClient}
+	c.api.Client = counter
+	workflows := []config.Workflow{{ID: "first", Profile: "default", SandboxTemplate: "base", ProfileByTag: map[string]config.TagTarget{"alias": {Profile: "default"}, "explicit": {Profile: "default", SandboxTemplate: "base"}}}, {ID: "second", Profile: "default", SandboxTemplate: "base"}}
+	for pass := 1; pass <= 2; pass++ {
+		if _, err := c.CheckWorkflows(t.Context(), workflows); err != nil || counter.calls != pass*2 {
+			t.Fatal(err, counter.calls)
 		}
 	}
 }
