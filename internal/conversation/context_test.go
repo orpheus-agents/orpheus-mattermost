@@ -129,7 +129,7 @@ func TestAttachmentOnlyBotPostTriggersWhenAllowed(t *testing.T) {
 			}
 			post := mattermost.Post{
 				ID: key.Root, ChannelID: key.Channel, UserID: author.ID, Type: "slack_attachment", CreateAt: 1000,
-				Props: map[string]json.RawMessage{"attachments": json.RawMessage(`[{"title":"Example alert"}]`)},
+				Props: map[string]json.RawMessage{"attachments": json.RawMessage(`[{"fields":[{"value":0},{"value":false}]}]`)},
 			}
 			if tc.webhook {
 				post.Props["from_webhook"] = json.RawMessage(`true`)
@@ -147,15 +147,52 @@ func TestAttachmentOnlyBotPostTriggersWhenAllowed(t *testing.T) {
 				return
 			}
 			if len(env.TriggerIDs) != 1 || env.TriggerIDs[0] != post.ID || len(messages) != 1 ||
-				!strings.Contains(messages[0].Text, `structured_data: {"attachments":[{"title":"Example alert"}]}`) {
+				!strings.Contains(messages[0].Text, `structured_data: {"attachments":[{"fields":[{"value":0},{"value":false}]}]}`) {
 				t.Fatalf("card was not delivered as structured input: triggers=%v messages=%+v", env.TriggerIDs, messages)
 			}
-			snapshot := Snapshot{Sessions: []Session{{Messages: []Message{{Role: "user", Delivery: "delivered", Metadata: []byte(mustJSON(env))}}}}}
-			post.Props["attachments"] = json.RawMessage(`[{"title":"Updated alert"}]`)
+		})
+	}
+}
+
+func TestEditedAttachmentOnlyPostDeduplicatesByAcceptedID(t *testing.T) {
+	for _, authorType := range []string{"bot", "webhook"} {
+		t.Run(authorType, func(t *testing.T) {
+			b, key, source := builder(t)
+			author := mattermost.User{ID: id(3), IsBot: authorType == "bot"}
+			source.users[author.ID] = author
+			b.Workflow.TriggerBotIDs = []string{author.ID}
+			// A DM admits a card without an address even when the session already exists.
+			channel := mattermost.Channel{ID: key.Channel, Type: "D"}
+			post := mattermost.Post{ID: key.Root, ChannelID: key.Channel, UserID: author.ID, CreateAt: 1000,
+				Props: map[string]json.RawMessage{"attachments": json.RawMessage(`[{"title":"Original alert"}]`)}}
+			if authorType == "webhook" {
+				post.Props["from_webhook"] = json.RawMessage(`true`)
+			}
+			now := time.Unix(10, 0)
+			snapshot := Snapshot{Sessions: []Session{{ID: "existing"}}}
+			build := func() (Envelope, []InputMessage) {
+				t.Helper()
+				env, messages, err := b.BuildMessages(t.Context(), key, channel, []mattermost.Post{post}, snapshot, false, now)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return env, messages
+			}
+			original, _ := build()
+			if len(original.TriggerIDs) != 1 || original.TriggerIDs[0] != post.ID {
+				t.Fatalf("original card was not accepted: triggers=%v", original.TriggerIDs)
+			}
+			post.Props["attachments"] = json.RawMessage(`[{"title":"Edited alert"}]`)
 			post.EditAt = 2000
-			env, messages, err = b.BuildMessages(t.Context(), key, channel, []mattermost.Post{post}, snapshot, false, now)
-			if err != nil || len(env.TriggerIDs) != 0 || len(messages) != 0 {
-				t.Fatalf("edited card retriggered: triggers=%v messages=%+v err=%v", env.TriggerIDs, messages, err)
+			edited, messages := build()
+			if len(edited.TriggerIDs) != 1 || edited.TriggerIDs[0] != post.ID || len(messages) != 1 ||
+				!strings.Contains(messages[0].Text, "Edited alert") {
+				t.Fatalf("unaccepted edit did not trigger: triggers=%v messages=%+v", edited.TriggerIDs, messages)
+			}
+			snapshot.Sessions[0].Messages = []Message{{Role: "user", Delivery: "delivered", Metadata: []byte(mustJSON(original))}}
+			edited, messages = build()
+			if len(edited.TriggerIDs) != 0 || len(messages) != 0 {
+				t.Fatalf("accepted card retriggered after edit: triggers=%v messages=%+v", edited.TriggerIDs, messages)
 			}
 		})
 	}

@@ -33,6 +33,7 @@ func TestCandidateWithStructuredAttachments(t *testing.T) {
 		{name: "null", attachments: `null`},
 		{name: "empty array", attachments: `[]`},
 		{name: "empty entries", attachments: `[null,{}]`},
+		{name: "serialized empty card", attachments: `[{"id":0,"text":"","fields":null,"title":"","color":"good","ts":null}]`},
 		{name: "wrong shape", attachments: `{"title":"Alert"}`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

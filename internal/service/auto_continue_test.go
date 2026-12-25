@@ -38,7 +38,8 @@ func TestAutoContinueThroughWebSocketAndReplay(t *testing.T) {
 			cutoff := e.Config.AutoContinueFrom
 			mm.posts[1].CreateAt = cutoff.Add(-2 * time.Hour).UnixMilli()
 			reply := mattermost.Post{ID: "ssssssssssssssssssssssssss", RootID: key.Root, ChannelID: key.Channel,
-				UserID: mm.posts[0].UserID, Message: "One more thing", CreateAt: cutoff.Add(time.Millisecond).UnixMilli()}
+				UserID: mm.posts[0].UserID, CreateAt: cutoff.Add(time.Millisecond).UnixMilli(),
+				Props: map[string]json.RawMessage{"attachments": json.RawMessage(`[{"title":"One more thing"}]`)}}
 			old := reply
 			old.ID = "oooooooooooooooooooooooooo"
 			old.CreateAt = cutoff.Add(-time.Hour).UnixMilli()
@@ -93,16 +94,22 @@ func (s *threadAuthorSource) User(ctx context.Context, id string) (mattermost.Us
 
 func TestAutoContinueAdmission(t *testing.T) {
 	for _, tc := range []struct {
-		name, channel, responseKind                          string
-		disabled, secondAtRoot, externalRoot, fileOnly, want bool
+		name, channel, responseKind                                      string
+		disabled, alternateHuman, externalRoot, fileOnly, cardOnly, want bool
 	}{
 		{name: "progress only", responseKind: "progress"},
 		{name: "public", want: true},
 		{name: "file only", fileOnly: true, want: true},
-		{name: "second human predates answer", secondAtRoot: true},
+		{name: "card only", cardOnly: true, want: true},
+		{name: "card after progress only", cardOnly: true, responseKind: "progress"},
+		{name: "second human predates answer", alternateHuman: true},
+		{name: "card from a second human", cardOnly: true, alternateHuman: true},
 		{name: "external bot root", externalRoot: true, want: true},
 		{name: "opt out", disabled: true},
+		{name: "card with opt out", cardOnly: true, disabled: true},
 		{name: "private", channel: "P"},
+		{name: "card in private channel", cardOnly: true, channel: "P"},
+		{name: "card in group channel", cardOnly: true, channel: "G"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			e, api, mm, _, key := fixture(t)
@@ -121,10 +128,11 @@ func TestAutoContinueAdmission(t *testing.T) {
 				}
 			}
 			const bot = "bbbbbbbbbbbbbbbbbbbbbbbbbb"
+			const webhookAuthor = "xxxxxxxxxxxxxxxxxxxxxxxxxx"
+			w.TriggerBotIDs = []string{bot, webhookAuthor}
 			e.MM = &threadAuthorSource{fakeSource: mm, externalBot: bot}
 			if tc.externalRoot {
 				mm.posts[0].UserID = bot
-				w.TriggerBotIDs = []string{bot}
 			}
 			reconcile()
 			s := &api.snapshot.Sessions[0]
@@ -142,16 +150,20 @@ func TestAutoContinueAdmission(t *testing.T) {
 			e.Config.AutoContinueFrom = time.UnixMilli(answer.CreateAt)
 			reply := mattermost.Post{ID: "ssssssssssssssssssssssssss", RootID: key.Root, ChannelID: key.Channel,
 				UserID: "hhhhhhhhhhhhhhhhhhhhhhhhhh", Message: "continue", CreateAt: answer.CreateAt + 1}
-			if tc.secondAtRoot {
+			if tc.alternateHuman {
 				reply.UserID = "dddddddddddddddddddddddddd"
 			}
 			if tc.fileOnly {
 				reply.Message = ""
 				reply.FileIDs = []string{"ffffffffffffffffffffffffff"}
 			}
+			if tc.cardOnly {
+				reply.Message = ""
+				reply.Props = map[string]json.RawMessage{"attachments": json.RawMessage(`[{"title":"Follow-up card"}]`)}
+			}
 			webhook := reply
-			webhook.ID, webhook.UserID = "wwwwwwwwwwwwwwwwwwwwwwwwww", "xxxxxxxxxxxxxxxxxxxxxxxxxx"
-			webhook.Props = map[string]json.RawMessage{"from_webhook": json.RawMessage("true")}
+			webhook.ID, webhook.UserID = "wwwwwwwwwwwwwwwwwwwwwwwwww", webhookAuthor
+			webhook.Props = map[string]json.RawMessage{"from_webhook": json.RawMessage("true"), "attachments": reply.Props["attachments"]}
 			botReply := reply
 			botReply.ID, botReply.UserID = "eeeeeeeeeeeeeeeeeeeeeeeeee", bot
 			beforeAnswer := reply
@@ -166,7 +178,7 @@ func TestAutoContinueAdmission(t *testing.T) {
 			} else if len(api.submitted) != 1 {
 				t.Fatalf("unexpected follow-up: %+v", api.submitted)
 			}
-			if tc.secondAtRoot {
+			if tc.alternateHuman {
 				reply.ID = "mmmmmmmmmmmmmmmmmmmmmmmmmm"
 				reply.CreateAt++
 				reply.Message = "@orpheus continue"
