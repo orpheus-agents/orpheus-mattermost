@@ -115,21 +115,26 @@ func (m *Manager) Run(ctx context.Context) error {
 
 // A corrected configuration can unblock startup without restarting the process.
 func (m *Manager) awaitCatalog(ctx context.Context) error {
+retryCatalog:
 	for ctx.Err() == nil {
 		retry, err := m.API.CheckWorkflows(ctx, m.Config.Workflows)
 		if !retry {
 			return err
 		}
 		m.Logger.Warn("waiting for Orpheus catalogs", "error", err)
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(5 * time.Second):
-		case cfg := <-m.Reload:
-			if err := m.reload(ctx, cfg, true); err == nil {
+		retryAt := time.After(5 * time.Second)
+		for {
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-retryAt:
+				continue retryCatalog
+			case cfg := <-m.Reload:
+				if err := m.reload(ctx, cfg, true); err != nil {
+					m.Logger.Error("configuration reload rejected", "reason", err.Error())
+					continue
+				}
 				return nil
-			} else {
-				m.Logger.Error("configuration reload rejected", "reason", err.Error())
 			}
 		}
 	}

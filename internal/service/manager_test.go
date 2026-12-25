@@ -265,7 +265,7 @@ func TestReloadWhileWaitingForCatalog(t *testing.T) {
 	if err := m.awaitCatalog(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Equal(checked, []string{"old", "wrong", "old", "fixed"}) || m.Config.Workflows[0].Profile != "fixed" || engine.Config.Workflows[0].Profile != "fixed" || engine.Config.Workflows[0].MaxPostChars != 3000 || len(m.connections[endpoint].reload) != 0 {
+	if !slices.Equal(checked, []string{"old", "wrong", "fixed"}) || m.Config.Workflows[0].Profile != "fixed" || engine.Config.Workflows[0].Profile != "fixed" || engine.Config.Workflows[0].MaxPostChars != 3000 || len(m.connections[endpoint].reload) != 0 {
 		t.Fatal("startup selection", checked)
 	}
 }

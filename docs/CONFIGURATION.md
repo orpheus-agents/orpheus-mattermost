@@ -16,7 +16,8 @@ its account and the template must be active. The template must support the
 profile's harness. A configuration error stops the entire process and lists
 the affected workflows and tags. During a temporary catalog outage the process
 stays live but unready and retries after five seconds. Each pass looks up each
-distinct profile and template pair once. A valid `SIGHUP` reload can replace
+distinct profile and template pair once, with up to four concurrent requests.
+Certificate verification failures require operator action and stop startup. A valid `SIGHUP` reload can replace
 the configuration during this wait.
 
 ## Application environment

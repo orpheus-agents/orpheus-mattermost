@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"testing/iotest"
@@ -149,10 +150,10 @@ func TestCatalogHTTP2Reset(t *testing.T) {
 	}
 }
 
-type stalledCatalog struct{ calls int }
+type stalledCatalog struct{ calls atomic.Int32 }
 
 func (s *stalledCatalog) Do(r *http.Request) (*http.Response, error) {
-	s.calls++
+	s.calls.Add(1)
 	<-r.Context().Done()
 	return nil, r.Context().Err()
 }
@@ -164,8 +165,8 @@ func TestCatalogPassTimeout(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		start := time.Now()
 		retry, err := c.CheckWorkflows(t.Context(), []config.Workflow{{ID: "bot", Profile: "default", SandboxTemplate: "base", ProfileByTag: map[string]config.TagTarget{"extra": {Profile: "kimi"}}}, {ID: "second", Profile: "default", SandboxTemplate: "base"}})
-		if !retry || err == nil || time.Since(start) != 30*time.Second || stalled.calls != 1 {
-			t.Fatal(retry, err, time.Since(start), stalled.calls)
+		if !retry || err == nil || time.Since(start) != 30*time.Second || stalled.calls.Load() != 2 {
+			t.Fatal(retry, err, time.Since(start), stalled.calls.Load())
 		}
 	})
 }
@@ -207,4 +208,46 @@ func TestCatalogReusesPairsOnlyWithinOnePass(t *testing.T) {
 			t.Fatal(err, counter.calls)
 		}
 	}
+}
+
+func TestCatalogUntrustedCertificate(t *testing.T) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { t.Error("untrusted request reached handler") }))
+	t.Cleanup(server.Close)
+	c := catalogClient(t, 200)
+	c.api.Server = server.URL + "/"
+	retry, err := c.CheckWorkflows(t.Context(), []config.Workflow{{ID: "test", Profile: "default", SandboxTemplate: "base"}})
+	if retry || err == nil || !strings.Contains(err.Error(), "TLS certificate verification failed") || strings.Contains(err.Error(), server.URL) {
+		t.Fatal(retry, err)
+	}
+}
+
+type delayedCatalog struct{}
+
+func (delayedCatalog) Do(r *http.Request) (*http.Response, error) {
+	select {
+	case <-r.Context().Done():
+		return nil, r.Context().Err()
+	case <-time.After(200 * time.Millisecond):
+	}
+	name := r.URL.Query().Get("name")
+	return catalogBody(fmt.Sprintf(`{"items":[{"name":%q,"active":true,"account_active":true,"harness":"codex","harnesses":["codex"]}],"next_cursor":null,"prev_cursor":null}`, name)).Do(r)
+}
+
+func TestCatalogBoundedParallelism(t *testing.T) {
+	c := catalogClient(t, 200)
+	c.api.Client = delayedCatalog{}
+	var workflows []config.Workflow
+	for i := range 5 {
+		workflows = append(workflows, config.Workflow{ID: fmt.Sprint(i), Profile: fmt.Sprint(i), SandboxTemplate: "base"})
+	}
+	synctest.Test(t, func(t *testing.T) {
+		start := time.Now()
+		if _, err := c.CheckWorkflows(t.Context(), workflows); err != nil {
+			t.Fatal(err)
+		}
+		// Four pairs in the first batch and one in the second, each with two lookups.
+		if elapsed := time.Since(start); elapsed != 800*time.Millisecond {
+			t.Fatal(elapsed)
+		}
+	})
 }
