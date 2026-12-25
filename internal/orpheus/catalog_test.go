@@ -251,3 +251,12 @@ func TestCatalogBoundedParallelism(t *testing.T) {
 		}
 	})
 }
+
+func TestCatalogSchemeMismatch(t *testing.T) {
+	c := catalogClient(t, 200)
+	c.api.Server = strings.Replace(c.api.Server, "http://", "https://", 1)
+	retry, err := c.CheckWorkflows(t.Context(), []config.Workflow{{ID: "test", Profile: "default", SandboxTemplate: "base"}})
+	if retry || err == nil || !strings.Contains(err.Error(), "URL scheme") || strings.Contains(err.Error(), c.api.Server) {
+		t.Fatal(retry, err)
+	}
+}

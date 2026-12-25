@@ -18,7 +18,8 @@ the affected workflows and tags. During a temporary catalog outage the process
 stays live but unready and retries after five seconds. Each pass looks up each
 distinct profile and template pair once, with up to four concurrent requests.
 Certificate verification failures require operator action and stop startup. A valid `SIGHUP` reload can replace
-the configuration during this wait.
+the configuration during this wait. Connections omitted from the accepted
+startup configuration stay stopped. Adding them later requires a restart.
 
 ## Application environment
 

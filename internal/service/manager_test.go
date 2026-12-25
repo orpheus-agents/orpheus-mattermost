@@ -216,7 +216,7 @@ func TestManagerReloadChecksEveryConnectionBeforeDelivery(t *testing.T) {
 	next := cfg
 	next.Workflows = slices.Clone(cfg.Workflows)
 	next.Workflows[1].Profile = "new"
-	m := Manager{Config: cfg, connections: map[config.Endpoint]connection{a: {reload: make(chan config.Config, 1)}, b: {reload: make(chan config.Config, 1)}}}
+	m := Manager{Config: cfg, connections: map[config.Endpoint]connection{a: {runtime: &Runtime{}, reload: make(chan config.Config, 1)}, b: {runtime: &Runtime{}, reload: make(chan config.Config, 1)}}}
 	for _, temporary := range []bool{false, true} {
 		m.API = checkingAPI{check: func(workflows []config.Workflow) (bool, error) {
 			if len(workflows) != 2 || workflows[1].Profile != "new" {
@@ -260,6 +260,11 @@ func TestReloadWhileWaitingForCatalog(t *testing.T) {
 				return false, nil
 			}
 		}}}
+	other := config.Endpoint{TokenEnv: "B"}
+	m.Config.Workflows = append(m.Config.Workflows, config.Workflow{ID: "two", Mattermost: other, Profile: "old"})
+	removed := &Runtime{Engine: &Engine{SourceID: "removed"}}
+	m.connections[other] = connection{runtime: removed, reload: make(chan config.Config, 1)}
+	handler := m.Handler()
 	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 	defer cancel()
 	if err := m.awaitCatalog(ctx); err != nil {
@@ -267,6 +272,20 @@ func TestReloadWhileWaitingForCatalog(t *testing.T) {
 	}
 	if !slices.Equal(checked, []string{"old", "wrong", "fixed"}) || m.Config.Workflows[0].Profile != "fixed" || engine.Config.Workflows[0].Profile != "fixed" || engine.Config.Workflows[0].MaxPostChars != 3000 || len(m.connections[endpoint].reload) != 0 {
 		t.Fatal("startup selection", checked)
+	}
+	if !removed.skipped.Load() {
+		t.Fatal("removed connection should never run")
+	}
+	m.connections[endpoint].runtime.ready.Store(true)
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, httptest.NewRequest("GET", "/readyz", nil))
+	if rec.Code != 200 {
+		t.Fatal("removed connection blocked readiness")
+	}
+	rec = httptest.NewRecorder()
+	handler.ServeHTTP(rec, httptest.NewRequest("GET", "/metrics", nil))
+	if strings.Contains(rec.Body.String(), `source="removed"`) {
+		t.Fatal("removed connection still exported")
 	}
 }
 

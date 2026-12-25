@@ -78,6 +78,9 @@ func (c *connectorMetrics) Describe(ch chan<- *prometheus.Desc) {
 func (c *connectorMetrics) Collect(ch chan<- prometheus.Metric) {
 	for _, source := range c.sources {
 		r := source.runtime
+		if r.skipped.Load() {
+			continue
+		}
 		inputs, outputs, uncertain := r.Engine.queues()
 		r.mu.Lock()
 		suspended := 0

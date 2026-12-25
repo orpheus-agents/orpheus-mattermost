@@ -66,7 +66,7 @@ func (m *Manager) Handler() http.Handler {
 	health := func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) }
 	ready := func(w http.ResponseWriter, _ *http.Request) {
 		for _, c := range m.connections {
-			if !c.runtime.ready.Load() {
+			if !c.runtime.skipped.Load() && !c.runtime.ready.Load() {
 				w.WriteHeader(http.StatusServiceUnavailable)
 				return
 			}
@@ -95,6 +95,9 @@ func (m *Manager) Run(ctx context.Context) error {
 	var wg sync.WaitGroup
 	done := make(chan error, len(m.connections))
 	for _, connection := range m.connections {
+		if connection.runtime.skipped.Load() {
+			continue
+		}
 		wg.Go(func() { done <- connection.runtime.Run(ctx) })
 	}
 	defer wg.Wait()
@@ -166,7 +169,7 @@ func (m *Manager) reload(ctx context.Context, cfg config.Config, starting bool) 
 	}
 	groups := cfg.Groups()
 	for endpoint := range groups {
-		if _, ok := m.connections[endpoint]; !ok {
+		if c, ok := m.connections[endpoint]; !ok || c.runtime.skipped.Load() {
 			return errors.New("new Mattermost connections require restart")
 		}
 	}
@@ -176,7 +179,14 @@ func (m *Manager) reload(ctx context.Context, cfg config.Config, starting bool) 
 		}
 	}
 	for endpoint, c := range m.connections {
+		if c.runtime.skipped.Load() {
+			continue
+		}
 		group, ok := groups[endpoint]
+		if starting && !ok {
+			c.runtime.skipped.Store(true)
+			continue
+		}
 		if !ok {
 			group = cfg
 			group.Workflows = nil

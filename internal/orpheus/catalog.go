@@ -87,6 +87,9 @@ func (c *Client) CheckWorkflows(ctx context.Context, workflows []config.Workflow
 
 // Catalog bodies and transport errors can include sensitive data.
 func catalogFailure(err error) (reason string, retry bool) {
+	if errors.Is(err, http.ErrSchemeMismatch) {
+		return "Orpheus URL scheme does not match the endpoint", false
+	}
 	if _, ok := errors.AsType[*tls.CertificateVerificationError](err); ok {
 		return "Orpheus TLS certificate verification failed", false
 	}
