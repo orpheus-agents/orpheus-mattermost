@@ -248,6 +248,10 @@ Following a reload, channel replay starts at `reconcile_from`. A previously
 passive post can qualify under the new name rules. These fields are excluded
 from the effective revision.
 
+Posts containing only a Mattermost card in `props.attachments` can start a
+channel session when `start_on_mention` is `false`. For cards from external
+bots or webhooks, include the post author ID in `trigger_bot_ids`.
+
 The connector accepts its own bot's posts only when `root_id` is empty and the
 message explicitly mentions the bot's current username. This rule applies in
 every channel type, including DMs, regardless of `start_on_mention` or

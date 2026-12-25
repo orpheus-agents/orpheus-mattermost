@@ -38,6 +38,21 @@ type Post struct {
 
 func (p Post) Root() string { return cmp.Or(p.RootID, p.ID) }
 
+// HasContent reports whether the post contains text, a file, or a structured attachment.
+func (p Post) HasContent() bool {
+	if strings.TrimSpace(p.Message) != "" || len(p.FileIDs) > 0 {
+		return true
+	}
+	raw := p.Props["attachments"]
+	if len(raw) == 0 {
+		return false
+	}
+	var cards []map[string]json.RawMessage
+	return json.Unmarshal(raw, &cards) == nil && slices.ContainsFunc(cards, func(card map[string]json.RawMessage) bool {
+		return len(card) > 0
+	})
+}
+
 type Channel struct {
 	ID          string `json:"id"`
 	TeamID      string `json:"team_id"`
