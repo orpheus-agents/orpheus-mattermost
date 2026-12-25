@@ -9,6 +9,8 @@ import (
 	"syscall"
 	"testing"
 	"testing/iotest"
+	"testing/synctest"
+	"time"
 
 	"github.com/orpheus-agents/orpheus-mattermost/internal/config"
 )
@@ -48,6 +50,7 @@ func catalogClient(t *testing.T, status int) *Client {
 	}))
 	t.Cleanup(server.Close)
 	var cfg config.Config
+	cfg.HTTPTimeout = config.Duration(30 * time.Second)
 	cfg.Orpheus.BaseURL = server.URL
 	c, err := New(cfg, "key")
 	if err != nil {
@@ -115,5 +118,71 @@ func TestCatalogConnectionResetAfterHeaders(t *testing.T) {
 	c.api.Client = original
 	if retry, err := c.CheckWorkflows(t.Context(), workflows); err != nil || retry {
 		t.Fatal("expected recovery", err)
+	}
+}
+
+func TestCatalogHTTP2Reset(t *testing.T) {
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.ProtoMajor != 2 {
+			t.Error(r.Proto)
+		}
+		_, _ = io.WriteString(w, `{"items":[`)
+		w.(http.Flusher).Flush()
+		panic(http.ErrAbortHandler)
+	}))
+	server.EnableHTTP2 = true
+	server.StartTLS()
+	t.Cleanup(server.Close)
+	c := catalogClient(t, 200)
+	original := c.api.Client
+	endpoint := c.api.Server
+	c.api.Client = server.Client()
+	c.api.Server = server.URL + "/"
+	workflows := []config.Workflow{{ID: "bot", Profile: "default", SandboxTemplate: "base"}}
+	if retry, err := c.CheckWorkflows(t.Context(), workflows); err == nil || !retry || !strings.Contains(err.Error(), "HTTP 200") {
+		t.Fatal("expected interrupted response", err)
+	}
+	c.api.Server = endpoint
+	c.api.Client = original
+	if retry, err := c.CheckWorkflows(t.Context(), workflows); err != nil || retry {
+		t.Fatal("expected recovery", err)
+	}
+}
+
+type stalledCatalog struct{ calls int }
+
+func (s *stalledCatalog) Do(r *http.Request) (*http.Response, error) {
+	s.calls++
+	<-r.Context().Done()
+	return nil, r.Context().Err()
+}
+
+func TestCatalogPassTimeout(t *testing.T) {
+	c := catalogClient(t, 200)
+	stalled := &stalledCatalog{}
+	c.api.Client = stalled
+	synctest.Test(t, func(t *testing.T) {
+		start := time.Now()
+		retry, err := c.CheckWorkflows(t.Context(), []config.Workflow{{ID: "bot", Profile: "default", SandboxTemplate: "base", ProfileByTag: map[string]config.TagTarget{"extra": {Profile: "kimi"}}}, {ID: "second", Profile: "default", SandboxTemplate: "base"}})
+		if !retry || err == nil || time.Since(start) != 30*time.Second || stalled.calls != 1 {
+			t.Fatal(retry, err, time.Since(start), stalled.calls)
+		}
+	})
+}
+
+type catalogBody string
+
+func (body catalogBody) Do(*http.Request) (*http.Response, error) {
+	return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(string(body)))}, nil
+}
+
+func TestMalformedCatalog(t *testing.T) {
+	c := catalogClient(t, 200)
+	for body, wantRetry := range map[catalogBody]bool{`{"items":{}}`: false, `<html>`: false, `{}`: false, `{"items":[`: true} {
+		c.api.Client = body
+		retry, err := c.CheckWorkflows(t.Context(), []config.Workflow{{ID: "bot", Profile: "default", SandboxTemplate: "base"}})
+		if err == nil || retry != wantRetry {
+			t.Error(body, err, retry)
+		}
 	}
 }

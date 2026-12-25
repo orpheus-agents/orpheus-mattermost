@@ -2,11 +2,12 @@ package orpheus
 
 import (
 	"context"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
 	"maps"
-	"net"
 	"net/http"
 	"slices"
 
@@ -17,6 +18,8 @@ import (
 // CheckWorkflows reports every invalid selection. Retry only when all failures
 // are transient. A bad configuration must not wait for a restart indefinitely.
 func (c *Client) CheckWorkflows(ctx context.Context, workflows []config.Workflow) (retry bool, err error) {
+	ctx, cancel := context.WithTimeout(ctx, c.Config.HTTPTimeout.Value())
+	defer cancel()
 	var failures []error
 	permanent := false
 	check := func(id, source, profile, template string) {
@@ -42,7 +45,7 @@ func (c *Client) CheckWorkflows(ctx context.Context, workflows []config.Workflow
 		}
 	}
 	if ctx.Err() != nil {
-		return false, ctx.Err()
+		failures = append(failures, ctx.Err())
 	}
 	return len(failures) > 0 && !permanent, errors.Join(failures...)
 }
@@ -57,9 +60,14 @@ func catalogFailure(err error) (reason string, retry bool) {
 	}
 	if response, ok := errors.AsType[*api.CatalogResponseError](err); ok {
 		status := response.StatusCode
-		_, networkError := errors.AsType[net.Error](err)
-		return response.Error(), networkError || errors.Is(err, io.ErrUnexpectedEOF) ||
-			status >= 500 || status == http.StatusRequestTimeout || status == http.StatusTooManyRequests
+		if status == http.StatusOK && response.Unwrap() != nil {
+			// HTTP/2 stream resets need not implement net.Error. Retry interrupted
+			// reads, but fail on complete, malformed catalog responses.
+			_, syntax := errors.AsType[*jsontext.SyntacticError](err)
+			_, semantic := errors.AsType[*json.SemanticError](err)
+			return response.Error(), errors.Is(err, io.ErrUnexpectedEOF) || (!syntax && !semantic)
+		}
+		return response.Error(), status >= 500 || status == http.StatusRequestTimeout || status == http.StatusTooManyRequests
 	}
 	return "Orpheus catalog unavailable", true
 }

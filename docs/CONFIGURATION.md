@@ -28,7 +28,7 @@ stays live but unready and retries after five seconds.
 | `AUTO_CONTINUE_FROM` | Required for implicit continuation | Fixed UTC RFC3339 time when the installation first enables implicit continuation |
 | `WORKFLOWS_DIR` | `workflows` | Directory of workflow Markdown files |
 | `LISTEN_ADDR` | `:8080` | Health/readiness/metrics listener |
-| `HTTP_TIMEOUT` | `30s` | API request timeout |
+| `HTTP_TIMEOUT` | `30s` | Timeout for each API request and for the entire workflow catalog check |
 | `MAX_REQUEST_BYTES` | `1048576` | Orpheus request budget, 4096–1048576 bytes |
 | `MAX_PARALLEL_THREADS` | `8` | Concurrent thread reconciliations per connection, 1–128 |
 
