@@ -26,6 +26,7 @@ type fakeAPI struct {
 	cancelled int
 }
 
+func (*fakeAPI) CheckWorkflows(context.Context, []config.Workflow) (bool, error) { return false, nil }
 func (f *fakeAPI) Snapshot(context.Context, conversation.Key) (conversation.Snapshot, error) {
 	return f.snapshot, nil
 }

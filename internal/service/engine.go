@@ -21,6 +21,7 @@ import (
 )
 
 type API interface {
+	CheckWorkflows(context.Context, []config.Workflow) (retry bool, err error)
 	Snapshot(context.Context, conversation.Key) (conversation.Snapshot, error)
 	DiscoverSessions(context.Context, string, time.Time, time.Time) ([]conversation.Session, error)
 	ActiveRuns(context.Context, string, time.Time, time.Time) ([]conversation.ActiveRun, error)

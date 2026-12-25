@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"sync"
+	"time"
 
 	"github.com/orpheus-agents/orpheus-mattermost/internal/agentbox"
 	"github.com/orpheus-agents/orpheus-mattermost/internal/config"
@@ -86,6 +87,24 @@ func (m *Manager) Handler() http.Handler {
 func (m *Manager) Run(ctx context.Context) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
+	for {
+		retry, err := m.API.CheckWorkflows(ctx, m.Config.Workflows)
+		if ctx.Err() != nil {
+			return nil
+		}
+		if err == nil {
+			break
+		}
+		if !retry {
+			return err
+		}
+		m.Logger.Warn("waiting for Orpheus catalogs", "error", err)
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-time.After(5 * time.Second):
+		}
+	}
 	var wg sync.WaitGroup
 	done := make(chan error, len(m.connections))
 	for _, connection := range m.connections {
@@ -100,15 +119,18 @@ func (m *Manager) Run(ctx context.Context) error {
 			cancel()
 			return err
 		case cfg := <-m.Reload:
-			if err := m.reload(cfg); err != nil {
+			if err := m.reload(ctx, cfg); err != nil {
 				m.Logger.Error("configuration reload rejected", "reason", err.Error())
 			}
 		}
 	}
 }
-func (m *Manager) reload(cfg config.Config) error {
+func (m *Manager) reload(ctx context.Context, cfg config.Config) error {
 	if !reloadCompatible(m.Config, cfg) {
 		return errors.New("process settings require restart")
+	}
+	if _, err := m.API.CheckWorkflows(ctx, cfg.Workflows); err != nil {
+		return err
 	}
 	groups := cfg.Groups()
 	for endpoint := range groups {

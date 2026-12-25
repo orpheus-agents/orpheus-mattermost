@@ -16,6 +16,10 @@ func main() {
 			_, _ = w.Write([]byte(`{"MaxPostSize":"16383"}`))
 		case "/api/v4/users/me/channels":
 			_, _ = w.Write([]byte(`[]`))
+		case "/api/v1/profiles":
+			_, _ = w.Write([]byte(`{"items":[{"name":"default","active":true,"account_active":true,"harness":"codex"}],"next_cursor":null,"prev_cursor":null}`))
+		case "/api/v1/templates":
+			_, _ = w.Write([]byte(`{"items":[{"name":"your-template-with-python3","active":true,"harnesses":["codex"]}],"next_cursor":null,"prev_cursor":null}`))
 		case "/api/v1/sessions":
 			_, _ = w.Write([]byte(`{"items":[],"next_cursor":null}`))
 		default:
