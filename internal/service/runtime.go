@@ -152,7 +152,7 @@ func candidate(p mattermost.Post, ch mattermost.Channel, w config.Workflow, bot 
 	if p.UserID == bot.ID {
 		return conversation.SelfTrigger(p, bot)
 	}
-	if strings.TrimSpace(p.Message) == "" && len(p.FileIDs) == 0 {
+	if !p.HasContent() {
 		return false
 	}
 	return ch.Type == "D" || !*w.StartOnMention || conversation.AddressesBot(p.Message, w, bot.Username) ||

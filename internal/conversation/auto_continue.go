@@ -11,8 +11,7 @@ import (
 // AutoContinueCandidate is the part of the admission rule that a single post can prove.
 func AutoContinueCandidate(p mattermost.Post, channel mattermost.Channel, w config.Workflow, bot mattermost.User, from time.Time) bool {
 	return channel.Type == "O" && w.AutoContinueSingleHumanThreads != nil && *w.AutoContinueSingleHumanThreads &&
-		p.RootID != "" && !from.IsZero() && p.CreateAt >= from.UnixMilli() && humanAuthoredPost(p, bot.ID) &&
-		(strings.TrimSpace(p.Message) != "" || len(p.FileIDs) > 0)
+		p.RootID != "" && !from.IsZero() && p.CreateAt >= from.UnixMilli() && humanAuthoredPost(p, bot.ID) && p.HasContent()
 }
 
 func humanAuthoredPost(p mattermost.Post, botID string) bool {

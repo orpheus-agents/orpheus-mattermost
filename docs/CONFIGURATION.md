@@ -248,6 +248,27 @@ Following a reload, channel replay starts at `reconcile_from`. A previously
 passive post can qualify under the new name rules. These fields are excluded
 from the effective revision.
 
+Posts containing only cards in `props.attachments` count as input when at least
+one card has content. Content includes card text, pretext, fallback text, title,
+author name, footer, title and author links, image and thumbnail URLs, field
+titles and values, and visible action labels, tooltips, and option labels.
+Numbers and booleans in field values count, including `0` and `false`. Blank
+strings, `null`, and containers without meaningful values do not count. IDs,
+colors, timestamps, decorative icons, field layout flags, action integration
+metadata, and unknown card properties do not count on their own.
+
+The empty-value rule applies to the JSON the connector receives in
+`props.attachments`. Mattermost incoming webhooks convert non-null field values
+to strings before delivery. An empty array becomes `"[]"` and an empty object
+becomes `"map[]"`. Both count as text. To leave a field without content, omit
+its `value` or send `null`.
+[Mattermost webhook attachment processing](https://github.com/mattermost/mattermost/blob/c04cbd5d33c04daac7c733f997586e9df5b7b07f/server/channels/app/slack.go#L28-L39)
+
+A card-only post can start a channel session when `start_on_mention` is `false`.
+For cards from external bots or webhooks, include the author ID in
+`trigger_bot_ids`. After a card has been accepted as input, edits to the same
+post ID do not start another run.
+
 The connector accepts its own bot's posts only when `root_id` is empty and the
 message explicitly mentions the bot's current username. This rule applies in
 every channel type, including DMs, regardless of `start_on_mention` or
@@ -288,10 +309,12 @@ without restarting the connector. Rejection notices are deduplicated by revision
 reason and input.
 
 In a public thread, the sole human author can continue without an address after
-Orpheus publishes its first answer. This counts authors of the root and visible
-replies, excluding bots, webhooks and system posts. A progress post or a
-technical notice does not open this mode. Outside this case, subsequent
-channel requests require an address even when `start_on_mention=false`.
+Orpheus publishes its first answer. Text, uploaded files, and meaningful cards
+all qualify as reply content. This counts authors of the root and visible
+replies, excluding bots, webhooks and system posts. Bots and webhooks cannot
+continue implicitly, including authors listed in `trigger_bot_ids`. A progress
+post or a technical notice does not open this mode. Outside this case,
+subsequent channel requests require an address even when `start_on_mention=false`.
 
 Set `AUTO_CONTINUE_FROM` once to the installation's activation time in UTC
 RFC3339 and keep it stable across restarts and upgrades. Configuration validation

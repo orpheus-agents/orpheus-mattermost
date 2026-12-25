@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"log/slog"
 	"net/http/httptest"
@@ -19,6 +20,34 @@ import (
 	"github.com/orpheus-agents/orpheus-mattermost/internal/conversation"
 	"github.com/orpheus-agents/orpheus-mattermost/internal/mattermost"
 )
+
+func TestCandidateWithStructuredAttachments(t *testing.T) {
+	channel := mattermost.Channel{Type: "O"}
+	bot := mattermost.User{ID: "orpheus", Username: "orpheus"}
+	for _, tc := range []struct {
+		name, attachments string
+		want              bool
+	}{
+		{name: "card", attachments: `[{"title":"Alert"}]`, want: true},
+		{name: "no attachments"},
+		{name: "null", attachments: `null`},
+		{name: "empty array", attachments: `[]`},
+		{name: "empty entries", attachments: `[null,{}]`},
+		{name: "serialized empty card", attachments: `[{"id":0,"text":"","fields":null,"title":"","color":"good","ts":null}]`},
+		{name: "wrong shape", attachments: `{"title":"Alert"}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			post := mattermost.Post{UserID: "relay", Message: " \n", Type: "slack_attachment"}
+			if tc.attachments != "" {
+				post.Props = map[string]json.RawMessage{"attachments": json.RawMessage(tc.attachments)}
+			}
+			workflow := config.Workflow{StartOnMention: new(false)}
+			if got := candidate(post, channel, workflow, bot, time.Time{}); got != tc.want {
+				t.Fatalf("candidate = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
 
 type runtimeAPI struct {
 	API

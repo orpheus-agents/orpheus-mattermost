@@ -154,7 +154,7 @@ func (b Builder) Trigger(p mattermost.Post, channel mattermost.Channel, existing
 	if (user.IsBot || p.Props["from_webhook"] != nil) && !slices.Contains(b.Workflow.TriggerBotIDs, p.UserID) {
 		return false
 	}
-	if strings.TrimSpace(p.Message) == "" && len(p.FileIDs) == 0 {
+	if !p.HasContent() {
 		return false
 	}
 	if channel.Type == "D" {

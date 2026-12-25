@@ -106,6 +106,98 @@ func TestTriggerPolicy(t *testing.T) {
 		})
 	}
 }
+
+func TestAttachmentOnlyBotPostTriggersWhenAllowed(t *testing.T) {
+	for _, tc := range []struct {
+		name                              string
+		allowed, mentionRequired, webhook bool
+		want                              bool
+	}{
+		{name: "allowed bot", allowed: true, want: true},
+		{name: "allowed webhook", allowed: true, webhook: true, want: true},
+		{name: "unlisted bot"},
+		{name: "unlisted webhook", webhook: true},
+		{name: "mention required", allowed: true, mentionRequired: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			b, key, source := builder(t)
+			author := mattermost.User{ID: id(3), IsBot: !tc.webhook}
+			source.users[author.ID] = author
+			b.Workflow.StartOnMention = new(tc.mentionRequired)
+			if tc.allowed {
+				b.Workflow.TriggerBotIDs = []string{author.ID}
+			}
+			post := mattermost.Post{
+				ID: key.Root, ChannelID: key.Channel, UserID: author.ID, Type: "slack_attachment", CreateAt: 1000,
+				Props: map[string]json.RawMessage{"attachments": json.RawMessage(`[{"fields":[{"value":0},{"value":false}]}]`)},
+			}
+			if tc.webhook {
+				post.Props["from_webhook"] = json.RawMessage(`true`)
+			}
+			channel := mattermost.Channel{ID: key.Channel, Type: "O"}
+			now := time.Unix(10, 0)
+			env, messages, err := b.BuildMessages(t.Context(), key, channel, []mattermost.Post{post}, Snapshot{}, true, now)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !tc.want {
+				if len(env.TriggerIDs) != 0 || len(messages) != 0 {
+					t.Fatalf("unexpected trigger: %v", env.TriggerIDs)
+				}
+				return
+			}
+			if len(env.TriggerIDs) != 1 || env.TriggerIDs[0] != post.ID || len(messages) != 1 ||
+				!strings.Contains(messages[0].Text, `structured_data: {"attachments":[{"fields":[{"value":0},{"value":false}]}]}`) {
+				t.Fatalf("card was not delivered as structured input: triggers=%v messages=%+v", env.TriggerIDs, messages)
+			}
+		})
+	}
+}
+
+func TestEditedAttachmentOnlyPostDeduplicatesByAcceptedID(t *testing.T) {
+	for _, authorType := range []string{"bot", "webhook"} {
+		t.Run(authorType, func(t *testing.T) {
+			b, key, source := builder(t)
+			author := mattermost.User{ID: id(3), IsBot: authorType == "bot"}
+			source.users[author.ID] = author
+			b.Workflow.TriggerBotIDs = []string{author.ID}
+			// A DM admits a card without an address even when the session already exists.
+			channel := mattermost.Channel{ID: key.Channel, Type: "D"}
+			post := mattermost.Post{ID: key.Root, ChannelID: key.Channel, UserID: author.ID, CreateAt: 1000,
+				Props: map[string]json.RawMessage{"attachments": json.RawMessage(`[{"title":"Original alert"}]`)}}
+			if authorType == "webhook" {
+				post.Props["from_webhook"] = json.RawMessage(`true`)
+			}
+			now := time.Unix(10, 0)
+			snapshot := Snapshot{Sessions: []Session{{ID: "existing"}}}
+			build := func() (Envelope, []InputMessage) {
+				t.Helper()
+				env, messages, err := b.BuildMessages(t.Context(), key, channel, []mattermost.Post{post}, snapshot, false, now)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return env, messages
+			}
+			original, _ := build()
+			if len(original.TriggerIDs) != 1 || original.TriggerIDs[0] != post.ID {
+				t.Fatalf("original card was not accepted: triggers=%v", original.TriggerIDs)
+			}
+			post.Props["attachments"] = json.RawMessage(`[{"title":"Edited alert"}]`)
+			post.EditAt = 2000
+			edited, messages := build()
+			if len(edited.TriggerIDs) != 1 || edited.TriggerIDs[0] != post.ID || len(messages) != 1 ||
+				!strings.Contains(messages[0].Text, "Edited alert") {
+				t.Fatalf("unaccepted edit did not trigger: triggers=%v messages=%+v", edited.TriggerIDs, messages)
+			}
+			snapshot.Sessions[0].Messages = []Message{{Role: "user", Delivery: "delivered", Metadata: []byte(mustJSON(original))}}
+			edited, messages = build()
+			if len(edited.TriggerIDs) != 0 || len(messages) != 0 {
+				t.Fatalf("accepted card retriggered after edit: triggers=%v messages=%+v", edited.TriggerIDs, messages)
+			}
+		})
+	}
+}
+
 func id(n int) string { return fmt.Sprintf("%026d", n) }
 
 type contextSource struct {
