@@ -15,59 +15,74 @@ func ProgressID(mid string, version int) string {
 	return "progress:" + mid
 }
 
-// ReuseProgress accepts only a contiguous matching prefix. Once a chunk
-// changes or is absent, publish the remaining answer in reading order.
+// Validate the original delivery independently of the size and text of
+// the eventual answer. Even a discarded suffix must have valid identities.
+func (p *Publisher) progressReceipts(first Receipt) (map[int]Receipt, error) {
+	mid := ProgressID(first.MessageID, first.RenderVersion)
+	receipts := make(map[int]Receipt)
+	seen := make(map[int]bool)
+	total := 0
+	for _, post := range p.Posts {
+		r, valid := p.receipt(post)
+		if !valid || r.SessionID != first.SessionID || r.RunID != first.RunID || r.MessageID != mid {
+			continue
+		}
+		if seen[r.Part] {
+			return nil, fmt.Errorf("%w: duplicate receipt", ErrConflict)
+		}
+		seen[r.Part] = true
+		if r.Part < 0 || r.Part >= r.Parts || r.RenderVersion != first.RenderVersion {
+			return nil, fmt.Errorf("%w: invalid progress chunks", ErrConflict)
+		}
+		if r.LegacyAnswer || len(r.Attachments) != 0 || len(post.FileIDs) != 0 {
+			// The shared legacy key can also identify an ordinary answer.
+			if mid == first.MessageID {
+				continue
+			}
+			return nil, fmt.Errorf("%w: invalid progress receipt", ErrConflict)
+		}
+		if total != 0 && total != r.Parts {
+			return nil, fmt.Errorf("%w: inconsistent progress chunks", ErrConflict)
+		}
+		total = r.Parts
+		receipts[r.Part] = r
+	}
+	return receipts, nil
+}
+
+// ReuseProgress accepts only a contiguous matching prefix of visible chunks.
+// Whitespace-only progress never creates a post.
 func (p *Publisher) ReuseProgress(parts []Part) ([]Part, error) {
 	if len(parts) == 0 {
 		return parts, nil
 	}
 	first := parts[0].Receipt
-	originalCount := 0
-	prefix := true
-	separate := false
-	for i, part := range parts {
-		key := part.Receipt
+	receipts, err := p.progressReceipts(first)
+	if err != nil {
+		return nil, err
+	}
+	for i := range parts {
 		parts[i].Receipt.LegacyAnswer = first.RenderVersion < 6
-		key.MessageID = ProgressID(first.MessageID, first.RenderVersion)
-		post, r, found, err := p.lookup(key)
-		if err != nil {
-			return nil, err
-		}
-		if !found || strings.TrimSpace(part.Text) == "" {
-			prefix = false
+	}
+	for i, part := range parts {
+		if strings.TrimSpace(part.Text) == "" {
 			continue
 		}
-		if key.MessageID != first.MessageID {
-			if r.RenderVersion != key.RenderVersion || len(r.Attachments) != 0 || len(post.FileIDs) != 0 {
-				return nil, fmt.Errorf("%w: invalid progress receipt", ErrConflict)
-			}
+		r, ok := receipts[i]
+		if !ok || r.Hash != part.Receipt.Hash {
+			break
+		}
+		if r.MessageID != first.MessageID {
 			if _, _, exists, err := p.lookup(part.Receipt); err != nil {
 				return nil, err
 			} else if exists {
-				prefix = false
+				break
 			}
 		}
-		// Legacy answers share the progress key. A normal answer or a suffix
-		// already delivered under that key keeps its own chunk metadata.
-		if key.MessageID == first.MessageID && r.LegacyAnswer {
-			prefix = false
-			continue
-		}
-		if !prefix || r.Hash != key.Hash || r.RenderVersion != key.RenderVersion || len(r.Attachments) != 0 || len(post.FileIDs) != 0 {
-			prefix = false
-			continue
-		}
-		if r.Parts <= i || originalCount != 0 && r.Parts != originalCount {
-			return nil, fmt.Errorf("%w: invalid progress chunks", ErrConflict)
-		}
-		originalCount = r.Parts
 		parts[i].Receipt = r
 		parts[i].reused = true
-		if i == 0 {
-			separate = true
-		}
 	}
-	if len(first.Attachments) == 0 || p.SkipAttachments {
+	if len(first.Attachments) == 0 {
 		return parts, nil
 	}
 	// Keep the file delivery identity even if the original text was deleted.
@@ -78,7 +93,7 @@ func (p *Publisher) ReuseProgress(parts []Part) ([]Part, error) {
 	if err != nil {
 		return nil, err
 	}
-	if separate || exists {
+	if parts[0].reused || exists {
 		parts[0].Receipt.Attachments = nil
 		parts = append(parts, Part{Receipt: first})
 	}

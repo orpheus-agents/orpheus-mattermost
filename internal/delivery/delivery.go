@@ -117,7 +117,7 @@ func (p *Publisher) find(part Part) (mattermost.Post, Receipt, bool, error) {
 	if err != nil || !found {
 		return post, r, found, err
 	}
-	if r.Hash != part.Receipt.Hash || !part.AllowTextEdits && attachments.Hash([]byte(post.Message)) != r.Hash || r.Parts != part.Receipt.Parts || r.RenderVersion != part.Receipt.RenderVersion || (!p.SkipAttachments && !sameArtifacts(r.Attachments, part.Receipt.Attachments)) {
+	if r.Hash != part.Receipt.Hash || !part.AllowTextEdits && attachments.Hash([]byte(post.Message)) != r.Hash || r.Parts != part.Receipt.Parts || r.RenderVersion != part.Receipt.RenderVersion || ((!p.SkipAttachments || len(r.Attachments) > 0) && !sameArtifacts(r.Attachments, part.Receipt.Attachments)) {
 		return post, r, true, fmt.Errorf("%w: receipt mismatch", ErrConflict)
 	}
 	return post, r, true, nil
@@ -136,17 +136,29 @@ func (p *Publisher) verified(ctx context.Context, post mattermost.Post, a attach
 	return info.ID == a.FileID && info.PostID == post.ID, nil
 }
 
-// A persisted failure notice records the fallback even after a manual edit.
-// Report the edit as a conflict without losing the text-only delivery decision.
+// A manual edit or a duplicate is a conflict, but the fallback decision
+// survives when every matching receipt records the same original failure.
 func (p *Publisher) FailureNotice(notice Part) (bool, error) {
-	_, _, found, err := p.find(notice)
-	if err != nil {
-		notice.AllowTextEdits = true
-		_, _, matched, check := p.find(notice)
-		return matched && check == nil, err
+	var conflict error
+	seen := false
+	for _, post := range p.Posts {
+		r, ok := p.receipt(post)
+		if !ok || !sameKey(r, notice.Receipt) {
+			continue
+		}
+		if r.Hash != notice.Receipt.Hash || r.Parts != notice.Receipt.Parts || r.RenderVersion != notice.Receipt.RenderVersion || len(r.Attachments) != 0 {
+			return false, fmt.Errorf("%w: receipt mismatch", ErrConflict)
+		}
+		if seen {
+			conflict = fmt.Errorf("%w: duplicate receipt", ErrConflict)
+		} else if attachments.Hash([]byte(post.Message)) != r.Hash {
+			conflict = fmt.Errorf("%w: edited failure notice", ErrConflict)
+		}
+		seen = true
 	}
-	return found, nil
+	return seen, conflict
 }
+
 func (p *Publisher) Rejected(revision string) (posts, transfers map[string]bool) {
 	transfers = map[string]bool{}
 	ids := map[string]bool{}

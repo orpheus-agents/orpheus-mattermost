@@ -251,3 +251,61 @@ func TestLateLegacyProgressDoesNotOpenImplicitContinuation(t *testing.T) {
 		}
 	}
 }
+
+func TestFallbackReplayPreservesImplicitAdmission(t *testing.T) {
+	for _, fileOnly := range []bool{false, true} {
+		e, api, mm, _, key := fixture(t)
+		w := e.Config.Workflows[0]
+		pass := func() {
+			t.Helper()
+			if err := e.Thread(t.Context(), w, key, mattermost.Channel{Type: "O"}, true); err != nil {
+				t.Fatal(err)
+			}
+		}
+		pass()
+		s := &api.snapshot.Sessions[0]
+		r := &s.Runs[0]
+		env := api.submitted[0].Envelope
+		r.Status, r.AgentStatus, r.FinalMessageID = "completed", "completed", "final"
+		text := "available"
+		if fileOnly {
+			text = ""
+		}
+		s.Messages = append(s.Messages, conversation.Message{ID: "final", RunID: r.ID, Role: "assistant", Kind: "answer", Position: 1, Text: text})
+		var files []attachments.Artifact
+		for _, id := range []string{"ffffffffffffffffffffffffff", "gggggggggggggggggggggggggg"} {
+			name := id + ".txt"
+			file := attachments.Artifact{FileID: id, Name: name, Path: "snapshot/" + name, SHA256: attachments.Hash([]byte("result")), Size: 6}
+			file.ArtifactID = attachments.ObjectHash([]string{r.ID, name, file.SHA256})
+			files = append(files, file)
+		}
+		out := attachments.Output{Schema: 1, SourceID: key.Source, BotID: mm.bot, ChannelID: key.Channel, SessionID: s.ID, RunID: r.ID, Stage: "ready", Files: files}
+		raw, _ := json.Marshal(out)
+		r.Hooks = []conversation.Hook{{Name: "after_run", Status: "completed", Completeness: "complete", Output: string(raw)}}
+		// The text fallback kept no uploads. The file-only fallback kept one.
+		part := delivery.Parts(key, s.ID, r.ID, "final", text, env.Render, nil)[0]
+		if fileOnly {
+			part.Receipt.Attachments = files
+		}
+		raw, _ = json.Marshal(part.Receipt)
+		at := e.Config.AutoContinueFrom.Add(time.Minute).UnixMilli()
+		post := mattermost.Post{ID: "pppppppppppppppppppppppppp", UserID: mm.bot, ChannelID: key.Channel, RootID: key.Root, Message: text, CreateAt: at, Props: map[string]json.RawMessage{delivery.Property: raw}}
+		if fileOnly {
+			post.FileIDs = []string{files[0].FileID}
+		}
+		mm.posts = append(mm.posts, post)
+		notice := delivery.Parts(key, s.ID, r.ID, "attachments_failed", "Could not deliver the result attachments.", env.Render, nil)[0]
+		raw, _ = json.Marshal(notice.Receipt)
+		for _, id := range []string{"nnnnnnnnnnnnnnnnnnnnnnnnnn", "oooooooooooooooooooooooooo"} {
+			mm.posts = append(mm.posts, mattermost.Post{ID: id, UserID: mm.bot, ChannelID: key.Channel, RootID: key.Root, Message: notice.Text, CreateAt: at + 1, Props: map[string]json.RawMessage{delivery.Property: raw}})
+		}
+		mm.posts = append(mm.posts, mattermost.Post{ID: "ssssssssssssssssssssssssss", RootID: key.Root, ChannelID: key.Channel, UserID: mm.posts[0].UserID, Message: "implicit", CreateAt: at + 2})
+		for range 2 {
+			e = &Engine{Config: e.Config, MM: outputSource{fakeSource: mm, file: mattermost.FileInfo{ID: files[0].FileID}}, API: api, Bot: e.Bot}
+			pass()
+			if len(api.submitted) != 2 || mm.calls != 0 || e.deliveryConflicts.Load() != 1 {
+				t.Fatal("wrong fallback replay", fileOnly, len(api.submitted), mm.calls, e.deliveryConflicts.Load())
+			}
+		}
+	}
+}

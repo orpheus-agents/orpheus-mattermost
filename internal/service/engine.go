@@ -209,7 +209,7 @@ func (e *Engine) publish(ctx context.Context, p *delivery.Publisher, s conversat
 		}
 	}
 	failAttachments := func() error {
-		if noticeErr == nil {
+		if !stopped && noticeErr == nil {
 			if err := report(notice.Receipt.MessageID, p.Publish(ctx, notice)); err != nil {
 				return err
 			}
@@ -230,10 +230,10 @@ func (e *Engine) publish(ctx context.Context, p *delivery.Publisher, s conversat
 		}
 		for i := range parts {
 			part := &parts[i]
+			part.AllowTextEdits = kind == "progress" || kind == "answer" && !strings.HasPrefix(part.Receipt.MessageID, "answer_files:")
 			if strings.TrimSpace(part.Text) == "" && (len(part.Receipt.Attachments) == 0 || p.SkipAttachments) {
 				continue
 			}
-			part.AllowTextEdits = kind == "progress" || kind == "answer" && !strings.HasPrefix(part.Receipt.MessageID, "answer_files:")
 			if err := p.Publish(ctx, *part); err != nil {
 				if !errors.Is(err, delivery.ErrUpload) {
 					return err
@@ -258,13 +258,14 @@ func (e *Engine) publish(ctx context.Context, p *delivery.Publisher, s conversat
 	slices.SortStableFunc(messages, func(a, b conversation.Message) int { return a.Position - b.Position })
 	var output attachments.Output
 
-	if r.Terminal() && !stopped {
+	// Even after fallback the manifest identifies delivered files. Reading
+	// it does not rerun the hook or retry failed uploads.
+	if r.Terminal() {
 		output, err = hookOutput(s, r, env, e.Bot.ID)
 		if err != nil {
 			if err = failAttachments(); err != nil {
 				return err
 			}
-			stopped = true
 			output.Files = nil
 		}
 	}
@@ -284,7 +285,7 @@ func (e *Engine) publish(ctx context.Context, p *delivery.Publisher, s conversat
 			continue
 		}
 		var files []attachments.Artifact
-		if m.ID == r.FinalMessageID && !stopped {
+		if m.ID == r.FinalMessageID {
 			files = output.Files
 		}
 		if strings.TrimSpace(m.Text) == "" && len(files) == 0 {

@@ -1,6 +1,7 @@
 package delivery
 
 import (
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
@@ -152,6 +153,33 @@ func TestShorterAnswerReusesOriginalChunkCount(t *testing.T) {
 		}
 		if mm.calls != 3 || mm.posts[2].Message != "" || len(mm.posts[2].FileIDs) != 1 {
 			t.Fatal("missing files", version)
+		}
+	}
+}
+
+func TestVisiblePrefixAfterWhitespaceAndInvalidProgressBounds(t *testing.T) {
+	for _, version := range []int{5, 6} {
+		p, mm, _ := setup()
+		render := conversation.Render{Version: version, MaxChars: 64, Commentary: true}
+		text := strings.Repeat(" ", 64) + "result"
+		progress := Parts(p.Key, "session", "run", ProgressID("answer", version), text, render, nil)
+		if err := p.Publish(t.Context(), progress[1]); err != nil {
+			t.Fatal(err)
+		}
+		mm.posts[0].Message = "edited"
+		if err := p.Refresh(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		parts, err := p.ReuseProgress(Parts(p.Key, "session", "run", "answer", text, render, nil))
+		if err != nil || !parts[1].reused {
+			t.Fatal("visible text repeated", version, err)
+		}
+		invalid := progress[1].Receipt
+		invalid.Parts = 1
+		mm.posts[0].Props[Property], _ = json.Marshal(invalid)
+		_, err = p.ReuseProgress(Parts(p.Key, "session", "run", "answer", "changed", render, nil))
+		if !errors.Is(err, ErrConflict) {
+			t.Fatal("invalid progress hidden by changed text", version, err)
 		}
 	}
 }

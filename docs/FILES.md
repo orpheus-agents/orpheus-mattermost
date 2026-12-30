@@ -111,7 +111,7 @@ One output set belongs to `Run.final_message.id`, the last answer. Files attach
 to its first text chunk unless the answer reuses previously published progress.
 In that case the connector keeps the matching prefix, publishes any remaining
 chunks in order, then sends the files in a separate post. This also applies
-when the answer has more chunks than the original comment. If there is no
+when the answer gains or loses chunks. Whitespace-only comments are omitted. If there is no
 final message, the connector creates a file-only post. Earlier answers and
 progress messages do not consume the set.
 
@@ -123,6 +123,8 @@ A lost upload response can leave an unused file on the server.
 
 If hook output is unavailable or an uploaded file has disappeared, the connector
 publishes one durable `attachments_failed` notice and delivers the available text.
+Replay verifies surviving files against the sealed manifest without retrying failed uploads.
+Matching duplicate failure notices preserve this decision and count as a conflict.
 When Orpheus explicitly skips export on cancellation, renderer 5 omits the
 attachment failure notice. The connector still delivers available answers,
 enabled progress messages and the cancellation notice.
