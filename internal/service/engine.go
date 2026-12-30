@@ -228,12 +228,13 @@ func (e *Engine) publish(ctx context.Context, p *delivery.Publisher, s conversat
 				return err
 			}
 		}
-		for _, part := range parts {
+		for i := range parts {
+			part := &parts[i]
 			if strings.TrimSpace(part.Text) == "" && (len(part.Receipt.Attachments) == 0 || p.SkipAttachments) {
 				continue
 			}
 			part.AllowTextEdits = (kind == "answer" || kind == "progress") && part.Text != ""
-			if err := p.Publish(ctx, part); err != nil {
+			if err := p.Publish(ctx, *part); err != nil {
 				if !errors.Is(err, delivery.ErrUpload) {
 					return err
 				}
@@ -243,10 +244,13 @@ func (e *Engine) publish(ctx context.Context, p *delivery.Publisher, s conversat
 				if strings.TrimSpace(part.Text) == "" {
 					continue
 				}
-				if err := p.Publish(ctx, part); err != nil {
+				if err := p.Publish(ctx, *part); err != nil {
 					return err
 				}
 			}
+		}
+		if kind == "answer" || mid == "attachments_only" {
+			p.RecordAnswer(parts, r.FinishedAt)
 		}
 		return nil
 	}
@@ -489,7 +493,7 @@ func (e *Engine) reconcile(ctx context.Context, w config.Workflow, key conversat
 	builder := conversation.Builder{Source: e.MM, Config: e.Config, Workflow: w, Bot: e.Bot}
 	if channel.Type == "O" && w.AutoContinueSingleHumanThreads != nil && *w.AutoContinueSingleHumanThreads {
 		builder.ThreadPosts = p.Posts
-		builder.FirstAnswerAt, err = p.FirstAnswerAt(ctx, snapshot)
+		builder.FirstAnswerAt, err = p.FirstAnswerAt(ctx)
 		if err != nil {
 			return err
 		}

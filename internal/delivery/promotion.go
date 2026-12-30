@@ -22,9 +22,7 @@ func (p *Publisher) ReuseProgress(parts []Part) ([]Part, error) {
 		return parts, nil
 	}
 	first := parts[0].Receipt
-	if first.RenderVersion < 6 && len(first.Attachments) == 0 {
-		return parts, nil
-	}
+	originalCount := 0
 	prefix := true
 	separate := false
 	for i, part := range parts {
@@ -48,16 +46,22 @@ func (p *Publisher) ReuseProgress(parts []Part) ([]Part, error) {
 				prefix = false
 			}
 		}
-		if !prefix || r.Hash != key.Hash || r.Parts != key.Parts || r.RenderVersion != key.RenderVersion || len(r.Attachments) != 0 || len(post.FileIDs) != 0 {
+		// Legacy answers share the progress key. A normal answer or a suffix
+		// already delivered under that key keeps its own chunk metadata.
+		if key.MessageID == first.MessageID && r.Parts == key.Parts && (i != 0 || len(first.Attachments) == 0) {
 			prefix = false
 			continue
 		}
-		if p.promoted == nil {
-			p.promoted = make(map[string]bool)
+		if !prefix || r.Hash != key.Hash || r.RenderVersion != key.RenderVersion || len(r.Attachments) != 0 || len(post.FileIDs) != 0 {
+			prefix = false
+			continue
 		}
-		p.promoted[post.ID] = true
-		parts[i].Receipt.MessageID = key.MessageID
-		parts[i].Receipt.Attachments = nil
+		if r.Parts <= i || r.Parts > key.Parts || originalCount != 0 && r.Parts != originalCount {
+			return nil, fmt.Errorf("%w: invalid progress chunks", ErrConflict)
+		}
+		originalCount = r.Parts
+		parts[i].Receipt = r
+		parts[i].reused = true
 		if i == 0 {
 			separate = true
 		}

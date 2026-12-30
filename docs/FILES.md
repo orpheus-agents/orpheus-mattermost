@@ -108,8 +108,12 @@ temporary DNS failures and refused connections. The hook respects a
 `Retry-After` delay of up to five seconds and returns the failure for longer delays.
 
 One output set belongs to `Run.final_message.id`, the last answer. Files attach
-to its first text chunk. If there is no final message, the connector creates a
-file-only post. Earlier answers and progress messages do not consume the set.
+to its first text chunk unless the answer reuses previously published progress.
+In that case the connector keeps the matching prefix, publishes any remaining
+chunks in order, then sends the files in a separate post. This also applies
+when the answer has more chunks than the original comment. If there is no
+final message, the connector creates a file-only post. Earlier answers and
+progress messages do not consume the set.
 
 The connector verifies actual `post.file_ids` and `FileInfo.post_id`, not just
 expected IDs in receipt properties. Partial attachment creates a separate repair

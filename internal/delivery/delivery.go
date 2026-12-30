@@ -44,6 +44,7 @@ type Part struct {
 	// AllowTextEdits preserves later Mattermost edits to agent answers and progress.
 	// Receipt identity, original content hash, render contract and files still match.
 	AllowTextEdits bool
+	reused         bool
 }
 type Source interface {
 	Post(context.Context, string) (mattermost.Post, error)
@@ -57,7 +58,7 @@ type Publisher struct {
 	BotID           string
 	Posts           []mattermost.Post
 	SkipAttachments bool
-	promoted        map[string]bool // Progress posts reused as answers in this pass.
+	answers         []Part // Successfully reconciled answer candidates for this pass.
 }
 
 func (p *Publisher) Refresh(ctx context.Context) error {
@@ -168,6 +169,18 @@ func (p *Publisher) Rejected(revision string) (posts, transfers map[string]bool)
 	return ids, transfers
 }
 
+func repairPart(part Part, artifact attachments.Artifact) Part {
+	repair := part
+	repair.Text = "Attachment for the answer."
+	repair.AllowTextEdits = false
+	repair.Receipt.MessageID = "attachment_repair:" + part.Receipt.MessageID + ":" + artifact.ArtifactID
+	repair.Receipt.Part = 0
+	repair.Receipt.Parts = 1
+	repair.Receipt.Hash = attachments.Hash([]byte(repair.Text))
+	repair.Receipt.Attachments = []attachments.Artifact{artifact}
+	return repair
+}
+
 // Publish verifies persisted receipts first. Partial attachment creates a repair
 // post with no repeated answer text. Missing uploads are reported without sandbox recovery.
 func (p *Publisher) Publish(ctx context.Context, part Part) error {
@@ -187,14 +200,7 @@ func (p *Publisher) Publish(ctx context.Context, part Part) error {
 			if ok {
 				continue
 			}
-			repair := part
-			repair.Text = "Attachment for the answer."
-			repair.AllowTextEdits = false
-			repair.Receipt.MessageID = "attachment_repair:" + part.Receipt.MessageID + ":" + a.ArtifactID
-			repair.Receipt.Part = 0
-			repair.Receipt.Parts = 1
-			repair.Receipt.Hash = attachments.Hash([]byte(repair.Text))
-			repair.Receipt.Attachments = []attachments.Artifact{part.Receipt.Attachments[i]}
+			repair := repairPart(part, part.Receipt.Attachments[i])
 			// The repair has its own receipt, so it remains idempotent after reupload.
 			if e = p.publishOne(ctx, repair); e != nil {
 				return e

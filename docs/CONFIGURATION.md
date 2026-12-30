@@ -326,8 +326,9 @@ all qualify as reply content. This counts authors of the root and visible
 replies, excluding bots, webhooks and system posts. Bots and webhooks cannot
 continue implicitly, including authors listed in `trigger_bot_ids`. A progress
 post or a technical notice does not open this mode. If an answer reuses
-a progress post, implicit replies must follow both the post and run completion. Outside this case,
-subsequent channel requests require an address even when `start_on_mention=false`.
+a progress post, the first newly published answer chunk or verified file opens
+this mode. Reclassifying existing text alone or skipping a conflicting answer
+does not qualify. Until then, address the bot even when `start_on_mention=false`.
 
 Set `AUTO_CONTINUE_FROM` once to the installation's activation time in UTC
 RFC3339 and keep it stable across restarts and upgrades. Configuration validation

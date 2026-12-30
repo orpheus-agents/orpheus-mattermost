@@ -4,75 +4,71 @@ import (
 	"context"
 	"strings"
 	"time"
-
-	"github.com/orpheus-agents/orpheus-mattermost/internal/conversation"
 )
 
-// FirstAnswerAt finds the earliest published answer still visible in the thread.
-func (p *Publisher) FirstAnswerAt(ctx context.Context, snapshot conversation.Snapshot) (time.Time, error) {
-	type answerKey struct{ session, run, message string }
-	answers := make(map[answerKey]bool)
-	finished := make(map[string]time.Time)
-	for _, s := range snapshot.Sessions {
-		for _, m := range s.Messages {
-			if m.Role == "assistant" && m.Kind == "answer" && m.Position >= 0 {
-				answers[answerKey{s.ID, m.RunID, m.ID}] = true
-			}
+// RecordAnswer runs only after every part has passed reconciliation. A reused
+// comment alone has no Mattermost publication time for its change of role.
+func (p *Publisher) RecordAnswer(parts []Part, finished *time.Time) {
+	for _, part := range parts {
+		if part.reused {
+			continue
 		}
-		for _, r := range s.Runs {
-			if !r.Terminal() {
+		if p.SkipAttachments {
+			part.Receipt.Attachments = nil
+		}
+		if strings.TrimSpace(part.Text) == "" && len(part.Receipt.Attachments) == 0 {
+			continue
+		}
+		// Legacy progress and answers shared an ID. A post predating completion
+		// cannot be the publication of a terminal answer.
+		if part.Receipt.RenderVersion < 6 && finished != nil {
+			post, _, found, err := p.lookup(part.Receipt)
+			if err != nil || !found || post.CreateAt < finished.UnixMilli() {
 				continue
 			}
-			if r.FinishedAt != nil {
-				finished[r.ID] = *r.FinishedAt
-			} else {
-				finished[r.ID] = time.Time{}
-			}
-			if r.FinalMessageID == "" {
-				answers[answerKey{s.ID, r.ID, "attachments_only"}] = true
-			}
+		}
+		p.answers = append(p.answers, part)
+	}
+}
+
+// FirstAnswerAt revalidates the candidates against the refreshed thread.
+// For file-only posts the visible upload or its repair supplies the boundary.
+func (p *Publisher) FirstAnswerAt(ctx context.Context) (time.Time, error) {
+	var first time.Time
+	consider := func(ms int64) {
+		at := time.UnixMilli(ms)
+		if first.IsZero() || at.Before(first) {
+			first = at
 		}
 	}
-	var first time.Time
-	for _, post := range p.Posts {
-		receipt, ok := p.receipt(post)
-		// A progress post can predate the final answer by minutes. Its original
-		// timestamp must not retroactively admit replies made during the run.
-		end, terminal := finished[receipt.RunID]
-		if !terminal {
+	for _, part := range p.answers {
+		post, r, found, err := p.find(part)
+		if err != nil || !found || post.RootID != p.Key.Root {
 			continue
 		}
-		at := time.UnixMilli(post.CreateAt)
-		if at.Before(end) {
-			at = end
-		}
-		if !ok || post.RootID != p.Key.Root || (!first.IsZero() && !at.Before(first)) {
+		if strings.TrimSpace(post.Message) != "" {
+			consider(post.CreateAt)
 			continue
 		}
-		message, repair := strings.CutPrefix(receipt.MessageID, "attachment_repair:")
-		if repair {
-			original, artifactID, valid := strings.CutLast(message, ":")
-			if !valid || len(receipt.Attachments) != 1 || artifactID != receipt.Attachments[0].ArtifactID {
-				continue
-			}
-			message = original
-		}
-		message, filesOnly := strings.CutPrefix(message, "answer_files:")
-		if !p.promoted[post.ID] && !answers[answerKey{receipt.SessionID, receipt.RunID, message}] {
-			continue
-		}
-		if !repair && !filesOnly && strings.TrimSpace(post.Message) != "" {
-			first = at
-			continue
-		}
-		for _, artifact := range receipt.Attachments {
+		for _, artifact := range r.Attachments {
 			visible, err := p.verified(ctx, post, artifact)
 			if err != nil {
 				return time.Time{}, err
 			}
 			if visible {
-				first = at
-				break
+				consider(post.CreateAt)
+				continue
+			}
+			repair, receipt, found, err := p.find(repairPart(part, artifact))
+			if err != nil || !found {
+				continue
+			}
+			visible, err = p.verified(ctx, repair, receipt.Attachments[0])
+			if err != nil {
+				return time.Time{}, err
+			}
+			if visible {
+				consider(repair.CreateAt)
 			}
 		}
 	}
