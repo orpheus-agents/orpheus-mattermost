@@ -21,6 +21,9 @@ var ErrConflict = errors.New("delivery receipt conflict")
 var ErrUpload = errors.New("attachment requires upload recovery")
 
 type Receipt struct {
+	// Older renderers used the same key for progress and answers. Mark new
+	// answer posts under that contract so replay can distinguish the two.
+	LegacyAnswer  bool                   `json:"legacy_answer,omitempty"`
 	Predecessor   string                 `json:"predecessor,omitempty"`
 	Schema        int                    `json:"schema"`
 	Source        string                 `json:"source"`

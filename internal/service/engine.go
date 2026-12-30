@@ -233,7 +233,7 @@ func (e *Engine) publish(ctx context.Context, p *delivery.Publisher, s conversat
 			if strings.TrimSpace(part.Text) == "" && (len(part.Receipt.Attachments) == 0 || p.SkipAttachments) {
 				continue
 			}
-			part.AllowTextEdits = (kind == "answer" || kind == "progress") && part.Text != ""
+			part.AllowTextEdits = kind == "progress" || kind == "answer" && !strings.HasPrefix(part.Receipt.MessageID, "answer_files:")
 			if err := p.Publish(ctx, *part); err != nil {
 				if !errors.Is(err, delivery.ErrUpload) {
 					return err
@@ -250,7 +250,7 @@ func (e *Engine) publish(ctx context.Context, p *delivery.Publisher, s conversat
 			}
 		}
 		if kind == "answer" || mid == "attachments_only" {
-			p.RecordAnswer(parts, r.FinishedAt)
+			p.RecordAnswer(parts)
 		}
 		return nil
 	}

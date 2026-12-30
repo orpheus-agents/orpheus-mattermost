@@ -328,7 +328,10 @@ continue implicitly, including authors listed in `trigger_bot_ids`. A progress
 post or a technical notice does not open this mode. If an answer reuses
 a progress post, the first newly published answer chunk or verified file opens
 this mode. Reclassifying existing text alone or skipping a conflicting answer
-does not qualify. Until then, address the bot even when `start_on_mention=false`.
+does not qualify. Renderers 1–5 shared progress and answer IDs. When commentary
+was enabled, older text-only receipts without an explicit `legacy_answer` marker
+cannot prove that an answer was published. Address the bot until it publishes
+a verifiable answer, even when `start_on_mention=false`.
 
 Set `AUTO_CONTINUE_FROM` once to the installation's activation time in UTC
 RFC3339 and keep it stable across restarts and upgrades. Configuration validation

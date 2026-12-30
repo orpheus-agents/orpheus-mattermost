@@ -2,6 +2,7 @@ package delivery
 
 import (
 	"encoding/json"
+	"errors"
 	"testing"
 	"time"
 
@@ -17,7 +18,7 @@ func TestFirstAnswerAtForMissingAndRepairedAttachment(t *testing.T) {
 	part := Parts(key, "session", "run", "attachments_only", "",
 		conversation.Render{Version: 1, MaxChars: 64},
 		[]attachments.Artifact{{FileID: "file", ArtifactID: "artifact"}})[0]
-	p.RecordAnswer([]Part{part}, nil)
+	p.RecordAnswer([]Part{part})
 	post := func(id string, at int64, text string, r Receipt, files ...string) mattermost.Post {
 		raw, err := json.Marshal(r)
 		if err != nil {
@@ -38,5 +39,31 @@ func TestFirstAnswerAtForMissingAndRepairedAttachment(t *testing.T) {
 	mm.files["file"] = mattermost.FileInfo{ID: "file", PostID: "repair"}
 	if at, err := p.FirstAnswerAt(t.Context()); err != nil || !at.Equal(time.UnixMilli(200)) {
 		t.Fatalf("successful repair must open the thread at its own timestamp: %v %v", at, err)
+	}
+}
+
+func TestPartialUploadKeepsVisibleTextBoundary(t *testing.T) {
+	p, mm, part := setup()
+	part.Receipt.Attachments = append(part.Receipt.Attachments, attachments.Artifact{ArtifactID: "other", FileID: "other", SHA256: "other"})
+	raw, _ := json.Marshal(part.Receipt)
+	mm.posts = []mattermost.Post{{ID: "post", UserID: p.BotID, ChannelID: p.Key.Channel, RootID: p.Key.Root, CreateAt: 100, Message: part.Text, FileIDs: []string{"file"}, Props: map[string]json.RawMessage{Property: raw}}}
+	mm.files["file"] = mattermost.FileInfo{ID: "file", PostID: "post"}
+	for range 2 {
+		p = &Publisher{MM: mm, Key: p.Key, BotID: p.BotID}
+		if err := p.Refresh(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if err := p.Publish(t.Context(), part); !errors.Is(err, ErrUpload) {
+			t.Fatal("expected repair failure", err)
+		}
+		p.SkipAttachments = true
+		if err := p.Publish(t.Context(), part); err != nil {
+			t.Fatal(err)
+		}
+		p.RecordAnswer([]Part{part})
+		p.SkipAttachments = false
+		if at, err := p.FirstAnswerAt(t.Context()); err != nil || !at.Equal(time.UnixMilli(100)) {
+			t.Fatal("lost visible answer", at, err)
+		}
 	}
 }

@@ -35,7 +35,7 @@ func TestPromotedChunksSurviveLostFileResponse(t *testing.T) {
 				return err
 			}
 		}
-		p.RecordAnswer(parts, new(time.UnixMilli(150)))
+		p.RecordAnswer(parts)
 		return nil
 	}
 	if err := pass(true); err == nil {
@@ -119,6 +119,39 @@ func TestGrowingAnswerKeepsEditedPrefixAndSendsFiles(t *testing.T) {
 		}
 		if mm.calls != 3 || mm.posts[0].Message != "edited" || mm.posts[1].Message != "suffix" || mm.posts[2].Message != "" || len(mm.posts[2].FileIDs) != 1 {
 			t.Fatal("unexpected replay", version, mm.posts)
+		}
+	}
+}
+
+func TestShorterAnswerReusesOriginalChunkCount(t *testing.T) {
+	for _, version := range []int{5, 6} {
+		p, mm, base := setup()
+		render := conversation.Render{Version: version, MaxChars: 64, Commentary: true}
+		prefix := strings.Repeat("x", 64)
+		for _, part := range Parts(p.Key, "session", "run", ProgressID("answer", version), prefix+"old suffix", render, nil) {
+			if err := p.Publish(t.Context(), part); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for range 2 {
+			if err := p.Refresh(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			parts, err := p.ReuseProgress(Parts(p.Key, "session", "run", "answer", prefix, render, base.Receipt.Attachments))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(parts) != 2 || !parts[0].reused || parts[0].Receipt.Parts != 2 {
+				t.Fatal("lost original progress", version)
+			}
+			for _, part := range parts {
+				if err := p.Publish(t.Context(), part); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		if mm.calls != 3 || mm.posts[2].Message != "" || len(mm.posts[2].FileIDs) != 1 {
+			t.Fatal("missing files", version)
 		}
 	}
 }

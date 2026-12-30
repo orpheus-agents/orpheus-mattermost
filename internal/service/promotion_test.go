@@ -222,3 +222,32 @@ func TestImplicitContinuationAfterPromotion(t *testing.T) {
 		}
 	}
 }
+
+func TestLateLegacyProgressDoesNotOpenImplicitContinuation(t *testing.T) {
+	e, api, mm, _, key := fixture(t)
+	w := e.Config.Workflows[0]
+	pass := func() {
+		t.Helper()
+		if err := e.Thread(t.Context(), w, key, mattermost.Channel{Type: "O"}, true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	pass()
+	s := &api.snapshot.Sessions[0]
+	r := &s.Runs[0]
+	env := api.submitted[0].Envelope
+	env.Render.Version = 5
+	s.Messages[0].Metadata = testMetadata(env)
+	s.Messages = append(s.Messages, conversation.Message{ID: "same", RunID: r.ID, Role: "assistant", Kind: "progress", Position: 1, Text: "result"})
+	pass()
+	s.Messages[1].Kind = "answer"
+	r.Status, r.FinalMessageID, r.FinishedAt = "completed", "same", new(time.UnixMilli(mm.posts[1].CreateAt-1000))
+	mm.posts = append(mm.posts, mattermost.Post{ID: "ssssssssssssssssssssssssss", RootID: key.Root, ChannelID: key.Channel, UserID: mm.posts[0].UserID, Message: "implicit", CreateAt: mm.posts[1].CreateAt + 1})
+	for range 2 {
+		e = &Engine{Config: e.Config, MM: mm, API: api, Bot: e.Bot}
+		pass()
+		if e.deliveryConflicts.Load() != 0 || mm.calls != 1 || len(api.submitted) != 1 {
+			t.Fatal("late progress treated as an answer")
+		}
+	}
+}

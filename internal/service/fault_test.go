@@ -179,13 +179,23 @@ func TestFinalMessageOwnsFilesAndFailureRemainsVisible(t *testing.T) {
 				source.file = mattermost.FileInfo{}
 			}
 			e.MM = source
-			for range 2 {
+			for pass := range 2 {
 				p := &delivery.Publisher{MM: e.MM, Key: key, BotID: mm.bot}
 				if err := p.Refresh(t.Context()); err != nil {
 					t.Fatal(err)
 				}
 				if err := e.publish(t.Context(), p, s, r); err != nil {
 					t.Fatal(err)
+				}
+				if scenario == "file-only" {
+					if pass == 0 {
+						mm.posts[len(mm.posts)-1].Message = "added caption"
+					} else {
+						at, err := p.FirstAnswerAt(t.Context())
+						if err != nil || at.IsZero() || e.deliveryConflicts.Load() != 0 || mm.posts[len(mm.posts)-1].Message != "added caption" {
+							t.Fatal("edited file-only answer rejected", at, err)
+						}
+					}
 				}
 			}
 			var messages []string

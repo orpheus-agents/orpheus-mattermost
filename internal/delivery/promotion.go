@@ -27,6 +27,7 @@ func (p *Publisher) ReuseProgress(parts []Part) ([]Part, error) {
 	separate := false
 	for i, part := range parts {
 		key := part.Receipt
+		parts[i].Receipt.LegacyAnswer = first.RenderVersion < 6
 		key.MessageID = ProgressID(first.MessageID, first.RenderVersion)
 		post, r, found, err := p.lookup(key)
 		if err != nil {
@@ -48,7 +49,7 @@ func (p *Publisher) ReuseProgress(parts []Part) ([]Part, error) {
 		}
 		// Legacy answers share the progress key. A normal answer or a suffix
 		// already delivered under that key keeps its own chunk metadata.
-		if key.MessageID == first.MessageID && r.Parts == key.Parts && (i != 0 || len(first.Attachments) == 0) {
+		if key.MessageID == first.MessageID && r.LegacyAnswer {
 			prefix = false
 			continue
 		}
@@ -56,7 +57,7 @@ func (p *Publisher) ReuseProgress(parts []Part) ([]Part, error) {
 			prefix = false
 			continue
 		}
-		if r.Parts <= i || r.Parts > key.Parts || originalCount != 0 && r.Parts != originalCount {
+		if r.Parts <= i || originalCount != 0 && r.Parts != originalCount {
 			return nil, fmt.Errorf("%w: invalid progress chunks", ErrConflict)
 		}
 		originalCount = r.Parts

@@ -8,24 +8,27 @@ import (
 
 // RecordAnswer runs only after every part has passed reconciliation. A reused
 // comment alone has no Mattermost publication time for its change of role.
-func (p *Publisher) RecordAnswer(parts []Part, finished *time.Time) {
+func (p *Publisher) RecordAnswer(parts []Part) {
 	for _, part := range parts {
 		if part.reused {
 			continue
 		}
-		if p.SkipAttachments {
-			part.Receipt.Attachments = nil
+		if p.SkipAttachments || part.Receipt.LegacyAnswer {
+			// A partial upload can retain all original file references even
+			// when only the text survived. Recheck that exact receipt later.
+			_, r, found, err := p.find(part)
+			if err != nil || !found {
+				continue
+			}
+			if part.Receipt.LegacyAnswer && !r.LegacyAnswer && len(r.Attachments) == 0 {
+				// A stale running snapshot may publish progress after the
+				// run completed. Creation time cannot prove this was an answer.
+				continue
+			}
+			part.Receipt = r
 		}
 		if strings.TrimSpace(part.Text) == "" && len(part.Receipt.Attachments) == 0 {
 			continue
-		}
-		// Legacy progress and answers shared an ID. A post predating completion
-		// cannot be the publication of a terminal answer.
-		if part.Receipt.RenderVersion < 6 && finished != nil {
-			post, _, found, err := p.lookup(part.Receipt)
-			if err != nil || !found || post.CreateAt < finished.UnixMilli() {
-				continue
-			}
 		}
 		p.answers = append(p.answers, part)
 	}
@@ -46,7 +49,7 @@ func (p *Publisher) FirstAnswerAt(ctx context.Context) (time.Time, error) {
 		if err != nil || !found || post.RootID != p.Key.Root {
 			continue
 		}
-		if strings.TrimSpace(post.Message) != "" {
+		if strings.TrimSpace(part.Text) != "" && strings.TrimSpace(post.Message) != "" {
 			consider(post.CreateAt)
 			continue
 		}
