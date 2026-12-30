@@ -11,7 +11,7 @@ import (
 func (p *Publisher) RecordAnswer(parts []Part) error {
 	candidates := make([]Part, 0, len(parts))
 	for _, part := range parts {
-		if part.reused {
+		if part.reused || strings.TrimSpace(part.Text) == "" && len(part.Receipt.Attachments) == 0 {
 			continue
 		}
 		// Repairs have their own identities. The sealed manifest lets us

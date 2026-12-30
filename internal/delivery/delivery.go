@@ -118,7 +118,10 @@ func (p *Publisher) find(part Part) (mattermost.Post, Receipt, bool, error) {
 	if err != nil || !found {
 		return post, r, found, err
 	}
-	if r.Hash != part.Receipt.Hash || !part.AllowTextEdits && attachments.Hash([]byte(post.Message)) != r.Hash || r.Parts != part.Receipt.Parts || r.RenderVersion != part.Receipt.RenderVersion || ((!p.SkipAttachments || len(r.Attachments) > 0) && !sameArtifacts(r.Attachments, part.Receipt.Attachments)) {
+	// Only answer text can be posted without its requested files. A
+	// file-only post or repair must always carry the manifest entries.
+	fallback := p.SkipAttachments && len(r.Attachments) == 0 && len(post.FileIDs) == 0 && strings.TrimSpace(part.Text) != "" && !strings.HasPrefix(r.MessageID, "attachment_repair:")
+	if r.Hash != part.Receipt.Hash || !part.AllowTextEdits && attachments.Hash([]byte(post.Message)) != r.Hash || r.Parts != part.Receipt.Parts || r.RenderVersion != part.Receipt.RenderVersion || (!fallback && !sameArtifacts(r.Attachments, part.Receipt.Attachments)) {
 		return post, r, true, fmt.Errorf("%w: receipt mismatch", ErrConflict)
 	}
 	return post, r, true, nil

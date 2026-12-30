@@ -85,3 +85,24 @@ func TestPartialUploadKeepsVisibleTextBoundary(t *testing.T) {
 		}
 	}
 }
+
+func TestFallbackRejectsEmptyFileReceipts(t *testing.T) {
+	for _, repair := range []bool{false, true} {
+		p, mm, base := setup()
+		part := Parts(p.Key, "session", "run", "answer", "", conversation.Render{Version: 6, MaxChars: 64}, base.Receipt.Attachments)[0]
+		corrupt := part
+		if repair {
+			corrupt = repairPart(part, part.Receipt.Attachments[0])
+		}
+		corrupt.Receipt.Attachments = nil
+		raw, _ := json.Marshal(corrupt.Receipt)
+		mm.posts = []mattermost.Post{{ID: "post", UserID: p.BotID, ChannelID: p.Key.Channel, RootID: p.Key.Root, Message: corrupt.Text, Props: map[string]json.RawMessage{Property: raw}}}
+		p.SkipAttachments = true
+		if err := p.Refresh(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if err := p.RecordAnswer([]Part{part}); !errors.Is(err, ErrConflict) {
+			t.Fatal("empty receipt accepted", repair, err)
+		}
+	}
+}

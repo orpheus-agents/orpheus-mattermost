@@ -235,3 +235,79 @@ func TestAmbiguousLegacyMismatchRemainsConflict(t *testing.T) {
 		t.Fatal("ambiguous receipt bypassed", err)
 	}
 }
+
+func TestLegacyBlankChunksAndFileOnlyPromotion(t *testing.T) {
+	for _, suffix := range []string{"", "result"} {
+		p, mm, base := setup()
+		render := conversation.Render{Version: 5, MaxChars: 64, Commentary: true}
+		for _, part := range Parts(p.Key, "session", "run", "answer", strings.Repeat("x", 64)+suffix, render, nil) {
+			part.Receipt.LegacyProgress = true
+			if err := p.Publish(t.Context(), part); err != nil {
+				t.Fatal(err)
+			}
+		}
+		text := ""
+		if suffix != "" {
+			text = strings.Repeat(" ", 64) + suffix
+			mm.posts[1].Message = "edited"
+		}
+		before := mm.calls
+		for range 2 {
+			p = &Publisher{MM: mm, Key: p.Key, BotID: p.BotID}
+			if err := p.Refresh(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			parts, err := p.ReuseProgress(Parts(p.Key, "session", "run", "answer", text, render, base.Receipt.Attachments), nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for i := range parts {
+				part := &parts[i]
+				if strings.TrimSpace(part.Text) == "" && len(part.Receipt.Attachments) == 0 {
+					continue
+				}
+				part.AllowTextEdits = true
+				if err := p.Publish(t.Context(), *part); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := p.RecordAnswer(parts); err != nil {
+				t.Fatal(err)
+			}
+			mm.posts[before].CreateAt = 300
+			if err := p.Refresh(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			if at, err := p.FirstAnswerAt(t.Context()); err != nil || !at.Equal(time.UnixMilli(300)) || mm.calls != before+1 {
+				t.Fatal("missing or duplicate file delivery", suffix, at, err, mm.calls)
+			}
+		}
+	}
+}
+
+func TestSeparateFileRepairKeepsIdentityWithoutParents(t *testing.T) {
+	p, mm, base := setup()
+	render := conversation.Render{Version: 6, MaxChars: 64, Commentary: true}
+	file := base.Receipt.Attachments[0]
+	extra := Parts(p.Key, "session", "run", "answer_files:answer", "", render, base.Receipt.Attachments)[0]
+	repair := repairPart(extra, file)
+	if err := p.Publish(t.Context(), repair); err != nil {
+		t.Fatal(err)
+	}
+	mm.posts[0].CreateAt = 100
+	p = &Publisher{MM: mm, Key: p.Key, BotID: p.BotID, SkipAttachments: true}
+	if err := p.Refresh(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	parts, err := p.ReuseProgress(Parts(p.Key, "session", "run", "answer", "text", render, base.Receipt.Attachments), nil)
+	if err != nil || len(parts) != 2 {
+		t.Fatal("lost file post identity", err)
+	}
+	if err := p.RecordAnswer(parts); err != nil {
+		t.Fatal(err)
+	}
+	p.SkipAttachments = false
+	if at, err := p.FirstAnswerAt(t.Context()); err != nil || !at.Equal(time.UnixMilli(100)) {
+		t.Fatal("lost repair", at, err)
+	}
+}

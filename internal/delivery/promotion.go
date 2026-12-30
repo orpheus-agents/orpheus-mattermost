@@ -90,6 +90,9 @@ func (p *Publisher) ReuseProgress(parts []Part, finished *time.Time) ([]Part, er
 			}
 		}
 		if strings.TrimSpace(part.Text) == "" {
+			if legacy && found && r.LegacyProgress && len(part.Receipt.Attachments) > 0 {
+				part.Receipt = answer
+			}
 			continue
 		}
 		if !prefix || !found || r.Hash != part.Receipt.Hash {
@@ -110,17 +113,17 @@ func (p *Publisher) ReuseProgress(parts []Part, finished *time.Time) ([]Part, er
 	first.MessageID = "answer_files:" + first.MessageID
 	first.Hash = attachments.Hash(nil)
 	first.Parts = 1
-	_, _, exists, err := p.lookup(first)
+	exists, err := p.hasFileDelivery(Part{Receipt: first})
 	if err != nil {
 		return nil, err
 	}
 	// If the original file post already exists, preserve that binding.
 	if reused && !parts[0].reused {
-		_, original, found, err := p.lookup(parts[0].Receipt)
+		found, err := p.hasFileDelivery(parts[0])
 		if err != nil {
 			return nil, err
 		}
-		if found && len(original.Attachments) > 0 {
+		if found {
 			reused = false
 		}
 	}
@@ -129,4 +132,23 @@ func (p *Publisher) ReuseProgress(parts []Part, finished *time.Time) ([]Part, er
 		parts = append(parts, Part{Receipt: first})
 	}
 	return parts, nil
+}
+
+// Repairs survive deletion of the parent post. Look up their deterministic
+// identities before deciding which message owns the sealed output.
+func (p *Publisher) hasFileDelivery(part Part) (bool, error) {
+	_, r, found, err := p.lookup(part.Receipt)
+	if err != nil {
+		return false, err
+	}
+	if found && (len(r.Attachments) > 0 || strings.HasPrefix(r.MessageID, "answer_files:")) {
+		return true, nil
+	}
+	for _, file := range part.Receipt.Attachments {
+		_, _, found, err := p.lookup(repairPart(part, file).Receipt)
+		if err != nil || found {
+			return found, err
+		}
+	}
+	return false, nil
 }
