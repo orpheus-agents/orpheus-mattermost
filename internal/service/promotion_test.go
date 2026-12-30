@@ -4,8 +4,10 @@ import (
 	"encoding/json"
 	"log/slog"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/orpheus-agents/orpheus-mattermost/internal/attachments"
 	"github.com/orpheus-agents/orpheus-mattermost/internal/conversation"
@@ -136,5 +138,72 @@ func TestOutputConflictDoesNotBlockThread(t *testing.T) {
 	metricsHandler([]metricSource{{runtime: &Runtime{Engine: e}}}, false).ServeHTTP(rec, httptest.NewRequest("GET", "/metrics", nil))
 	if !strings.Contains(rec.Body.String(), "orpheus_mattermost_delivery_conflicts_total 2\n") {
 		t.Fatal("wrong conflict count")
+	}
+}
+
+func TestDuplicateProgressReceiptSkipsAnswer(t *testing.T) {
+	e, api, mm, _, key := fixture(t)
+	w := e.Config.Workflows[0]
+	pass := func() {
+		t.Helper()
+		if err := e.Thread(t.Context(), w, key, mattermost.Channel{Type: "O"}, true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	pass()
+	s := &api.snapshot.Sessions[0]
+	r := &s.Runs[0]
+	s.Messages = append(s.Messages, conversation.Message{ID: "same", RunID: r.ID, Role: "assistant", Kind: "progress", Position: 1, Text: "result"})
+	pass()
+	duplicate := mm.posts[1]
+	duplicate.ID = "dddddddddddddddddddddddddd"
+	mm.posts = append(mm.posts, duplicate)
+	r.Status, r.FinalMessageID = "completed", "same"
+	s.Messages[1].Kind = "answer"
+	pass()
+	if e.deliveryConflicts.Load() != 1 || mm.calls != 1 {
+		t.Fatal("duplicate receipts bypassed conflict handling")
+	}
+}
+
+func TestImplicitContinuationAfterPromotion(t *testing.T) {
+	for _, version := range []int{5, 6} {
+		e, api, mm, _, key := fixture(t)
+		w := e.Config.Workflows[0]
+		pass := func() {
+			t.Helper()
+			if err := e.Thread(t.Context(), w, key, mattermost.Channel{Type: "O"}, true); err != nil {
+				t.Fatal(err)
+			}
+		}
+		pass()
+		s := &api.snapshot.Sessions[0]
+		r := &s.Runs[0]
+		env := api.submitted[0].Envelope
+		env.Render.Version = version
+		s.Messages[0].Metadata = testMetadata(env)
+		s.Messages = append(s.Messages, conversation.Message{ID: "same", RunID: r.ID, Role: "assistant", Kind: "progress", Position: 1, Text: "result"})
+		pass()
+		at := e.Config.AutoContinueFrom.Add(time.Minute)
+		mm.posts[1].CreateAt = at.UnixMilli()
+		reply := mattermost.Post{ID: "ssssssssssssssssssssssssss", RootID: key.Root, ChannelID: key.Channel, UserID: mm.posts[0].UserID, Message: "more", CreateAt: at.Add(time.Second).UnixMilli()}
+		mm.posts = append(mm.posts, reply)
+		pass()
+		s.Messages[1].Kind = "answer"
+		r.Status, r.FinalMessageID, r.FinishedAt = "completed", "same", new(at.Add(2*time.Second))
+		for range 2 {
+			e = &Engine{Config: e.Config, MM: mm, API: api, Bot: e.Bot}
+			pass()
+		}
+		if len(api.submitted) != 1 {
+			t.Fatal("pre-answer reply admitted", version)
+		}
+		reply.ID = "nnnnnnnnnnnnnnnnnnnnnnnnnn"
+		reply.CreateAt = at.Add(3 * time.Second).UnixMilli()
+		mm.posts = append(mm.posts, reply)
+		pass()
+		if len(api.submitted) != 2 || !slices.Equal(api.submitted[1].Envelope.TriggerIDs, []string{reply.ID}) {
+			t.Fatal("wrong implicit follow-up", version)
+		}
 	}
 }

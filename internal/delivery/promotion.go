@@ -1,6 +1,7 @@
 package delivery
 
 import (
+	"fmt"
 	"strings"
 
 	"github.com/orpheus-agents/orpheus-mattermost/internal/attachments"
@@ -14,52 +15,67 @@ func ProgressID(mid string, version int) string {
 	return "progress:" + mid
 }
 
-// ReuseProgress matches text against original receipts, preserving user edits.
-// A missing chunk is sent normally. A changed answer gets its own identity.
-func (p *Publisher) ReuseProgress(parts []Part) []Part {
+// ReuseProgress accepts only a contiguous matching prefix. Once a chunk
+// changes or is absent, publish the remaining answer in reading order.
+func (p *Publisher) ReuseProgress(parts []Part) ([]Part, error) {
 	if len(parts) == 0 {
-		return parts
+		return parts, nil
 	}
 	first := parts[0].Receipt
 	if first.RenderVersion < 6 && len(first.Attachments) == 0 {
-		return parts
+		return parts, nil
 	}
+	prefix := true
 	separate := false
 	for i, part := range parts {
-		progress := part
-		progress.AllowTextEdits = true
-		progress.Receipt.MessageID = ProgressID(first.MessageID, first.RenderVersion)
-		progress.Receipt.Attachments = nil
-		post, receipt, found, err := p.find(progress)
-		if !found || err != nil || len(receipt.Attachments) != 0 || len(post.FileIDs) != 0 || strings.TrimSpace(part.Text) == "" {
+		key := part.Receipt
+		key.MessageID = ProgressID(first.MessageID, first.RenderVersion)
+		post, r, found, err := p.lookup(key)
+		if err != nil {
+			return nil, err
+		}
+		if !found || strings.TrimSpace(part.Text) == "" {
+			prefix = false
 			continue
 		}
-		// An existing answer must still pass the normal receipt checks.
-		if first.RenderVersion >= 6 {
-			if _, _, exists, _ := p.find(part); exists {
-				continue
+		if key.MessageID != first.MessageID {
+			if r.RenderVersion != key.RenderVersion || len(r.Attachments) != 0 || len(post.FileIDs) != 0 {
+				return nil, fmt.Errorf("%w: invalid progress receipt", ErrConflict)
 			}
+			if _, _, exists, err := p.lookup(part.Receipt); err != nil {
+				return nil, err
+			} else if exists {
+				prefix = false
+			}
+		}
+		if !prefix || r.Hash != key.Hash || r.Parts != key.Parts || r.RenderVersion != key.RenderVersion || len(r.Attachments) != 0 || len(post.FileIDs) != 0 {
+			prefix = false
+			continue
 		}
 		if p.promoted == nil {
 			p.promoted = make(map[string]bool)
 		}
 		p.promoted[post.ID] = true
-		parts[i] = progress
+		parts[i].Receipt.MessageID = key.MessageID
+		parts[i].Receipt.Attachments = nil
 		if i == 0 {
 			separate = true
 		}
 	}
 	if len(first.Attachments) == 0 || p.SkipAttachments {
-		return parts
+		return parts, nil
 	}
 	// Keep the file delivery identity even if the original text was deleted.
 	first.MessageID = "answer_files:" + first.MessageID
 	first.Hash = attachments.Hash(nil)
 	first.Parts = 1
-	extra := Part{Receipt: first}
-	if _, _, exists, _ := p.find(extra); separate || exists {
-		parts[0].Receipt.Attachments = nil
-		parts = append(parts, extra)
+	_, _, exists, err := p.lookup(first)
+	if err != nil {
+		return nil, err
 	}
-	return parts
+	if separate || exists {
+		parts[0].Receipt.Attachments = nil
+		parts = append(parts, Part{Receipt: first})
+	}
+	return parts, nil
 }

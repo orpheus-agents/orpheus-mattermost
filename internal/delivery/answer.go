@@ -12,6 +12,7 @@ import (
 func (p *Publisher) FirstAnswerAt(ctx context.Context, snapshot conversation.Snapshot) (time.Time, error) {
 	type answerKey struct{ session, run, message string }
 	answers := make(map[answerKey]bool)
+	finished := make(map[string]time.Time)
 	for _, s := range snapshot.Sessions {
 		for _, m := range s.Messages {
 			if m.Role == "assistant" && m.Kind == "answer" && m.Position >= 0 {
@@ -19,7 +20,15 @@ func (p *Publisher) FirstAnswerAt(ctx context.Context, snapshot conversation.Sna
 			}
 		}
 		for _, r := range s.Runs {
-			if r.Terminal() && r.FinalMessageID == "" {
+			if !r.Terminal() {
+				continue
+			}
+			if r.FinishedAt != nil {
+				finished[r.ID] = *r.FinishedAt
+			} else {
+				finished[r.ID] = time.Time{}
+			}
+			if r.FinalMessageID == "" {
 				answers[answerKey{s.ID, r.ID, "attachments_only"}] = true
 			}
 		}
@@ -27,7 +36,16 @@ func (p *Publisher) FirstAnswerAt(ctx context.Context, snapshot conversation.Sna
 	var first time.Time
 	for _, post := range p.Posts {
 		receipt, ok := p.receipt(post)
+		// A progress post can predate the final answer by minutes. Its original
+		// timestamp must not retroactively admit replies made during the run.
+		end, terminal := finished[receipt.RunID]
+		if !terminal {
+			continue
+		}
 		at := time.UnixMilli(post.CreateAt)
+		if at.Before(end) {
+			at = end
+		}
 		if !ok || post.RootID != p.Key.Root || (!first.IsZero() && !at.Before(first)) {
 			continue
 		}

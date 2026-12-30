@@ -23,7 +23,10 @@ func TestPromotedChunksSurviveLostFileResponse(t *testing.T) {
 		if err := p.Refresh(t.Context()); err != nil {
 			return err
 		}
-		parts := p.ReuseProgress(Parts(p.Key, "session", "run", "answer", text, render, base.Receipt.Attachments))
+		parts, err := p.ReuseProgress(Parts(p.Key, "session", "run", "answer", text, render, base.Receipt.Attachments))
+		if err != nil {
+			return err
+		}
 		for _, part := range parts {
 			if len(part.Receipt.Attachments) > 0 {
 				mm.lose = lose
@@ -48,8 +51,8 @@ func TestPromotedChunksSurviveLostFileResponse(t *testing.T) {
 	for i := 1; i < len(p.Posts); i++ {
 		p.Posts[i].CreateAt = 200
 	}
-	snapshot := conversation.Snapshot{Sessions: []conversation.Session{{ID: "session", Messages: []conversation.Message{{ID: "answer", RunID: "run", Role: "assistant", Kind: "answer"}}}}}
-	if at, err := p.FirstAnswerAt(t.Context(), snapshot); err != nil || !at.Equal(time.UnixMilli(100)) {
+	snapshot := conversation.Snapshot{Sessions: []conversation.Session{{ID: "session", Runs: []conversation.Run{{ID: "run", Status: "completed", FinishedAt: new(time.UnixMilli(150))}}, Messages: []conversation.Message{{ID: "answer", RunID: "run", Role: "assistant", Kind: "answer"}}}}}
+	if at, err := p.FirstAnswerAt(t.Context(), snapshot); err != nil || !at.Equal(time.UnixMilli(150)) {
 		t.Fatal("promoted text did not open the thread", at, err)
 	}
 	mm.posts = mm.posts[1:]
@@ -59,5 +62,31 @@ func TestPromotedChunksSurviveLostFileResponse(t *testing.T) {
 	base.Receipt.Attachments[0].SHA256 = "changed"
 	if err := pass(false); !errors.Is(err, ErrConflict) || mm.calls != 4 {
 		t.Fatal("changed file did not conflict", err)
+	}
+}
+
+func TestChangedAnswerDoesNotReuseLaterProgress(t *testing.T) {
+	p, mm, _ := setup()
+	render := conversation.Render{Version: 6, MaxChars: 64, Commentary: true}
+	suffix := strings.Repeat("x", 36)
+	for _, part := range Parts(p.Key, "session", "run", "progress:answer", strings.Repeat("a", 64)+suffix, render, nil) {
+		if err := p.Publish(t.Context(), part); err != nil {
+			t.Fatal(err)
+		}
+	}
+	answer := strings.Repeat("b", 64) + suffix
+	for range 2 {
+		parts, err := p.ReuseProgress(Parts(p.Key, "session", "run", "answer", answer, render, nil))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, part := range parts {
+			if err := p.Publish(t.Context(), part); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if mm.calls != 4 || mm.posts[2].Message+mm.posts[3].Message != answer {
+		t.Fatal("out-of-order answer", mm.posts)
 	}
 }

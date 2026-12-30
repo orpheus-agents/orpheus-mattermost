@@ -122,10 +122,10 @@ disabled. Check `GET /api/v4/users/{human-user-id}` with the connector token bef
 deployment; do not infer availability from the bot's own profile. If email is
 absent, the agent must not guess the schedule owner.
 
-New inputs use renderer version 5. Rolling back to a version 4 connector
-stops reconciliation of threads with version 5 inputs. The connector reports
+New inputs use renderer version 6. Every deployment, including a rollback,
+must read version 6 once a thread accepts such an input. An older binary reports
 `foreign input in owned Orpheus session` before it can replay receipts or
-accept later messages. Deploy an image that reads version 5 to resume processing.
+accept later messages. This also applies after the run finishes.
 
 Cancellation notices distinguish timeouts, stop requests and token limits.
 A missing or unknown reason produces `Run cancelled.`
@@ -325,7 +325,8 @@ Orpheus publishes its first answer. Text, uploaded files, and meaningful cards
 all qualify as reply content. This counts authors of the root and visible
 replies, excluding bots, webhooks and system posts. Bots and webhooks cannot
 continue implicitly, including authors listed in `trigger_bot_ids`. A progress
-post or a technical notice does not open this mode. Outside this case,
+post or a technical notice does not open this mode. If an answer reuses
+a progress post, implicit replies must follow both the post and run completion. Outside this case,
 subsequent channel requests require an address even when `start_on_mention=false`.
 
 Set `AUTO_CONTINUE_FROM` once to the installation's activation time in UTC
@@ -572,7 +573,7 @@ attachment verification, and receipt integrity checks remain unchanged.
 
 OpenCode can turn a progress message into an answer with the same ID.
 Render version 6 gives progress its own delivery key. The connector reuses
-matching text chunks and posts the final files separately. Older runs keep
+a matching prefix of text chunks and posts the final files separately. Older runs keep
 their keys. A matching text-only receipt can still receive a separate file post.
 
 A conflicting output receipt blocks only that message. Each reconciliation

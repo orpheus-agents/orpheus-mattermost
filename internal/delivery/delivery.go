@@ -92,17 +92,14 @@ func sameArtifacts(a, b []attachments.Artifact) bool {
 	}
 	return true
 }
-func (p *Publisher) find(part Part) (mattermost.Post, Receipt, bool, error) {
+func (p *Publisher) lookup(key Receipt) (mattermost.Post, Receipt, bool, error) {
 	var found mattermost.Post
 	var receipt Receipt
 	ok := false
 	for _, post := range p.Posts {
 		r, valid := p.receipt(post)
-		if !valid || !sameKey(r, part.Receipt) {
+		if !valid || !sameKey(r, key) {
 			continue
-		}
-		if r.Hash != part.Receipt.Hash || !part.AllowTextEdits && attachments.Hash([]byte(post.Message)) != r.Hash || r.Parts != part.Receipt.Parts || r.RenderVersion != part.Receipt.RenderVersion || (!p.SkipAttachments && !sameArtifacts(r.Attachments, part.Receipt.Attachments)) {
-			return post, r, true, fmt.Errorf("%w: receipt mismatch", ErrConflict)
 		}
 		if ok {
 			return post, r, true, fmt.Errorf("%w: duplicate receipt", ErrConflict)
@@ -110,6 +107,16 @@ func (p *Publisher) find(part Part) (mattermost.Post, Receipt, bool, error) {
 		found, receipt, ok = post, r, true
 	}
 	return found, receipt, ok, nil
+}
+func (p *Publisher) find(part Part) (mattermost.Post, Receipt, bool, error) {
+	post, r, found, err := p.lookup(part.Receipt)
+	if err != nil || !found {
+		return post, r, found, err
+	}
+	if r.Hash != part.Receipt.Hash || !part.AllowTextEdits && attachments.Hash([]byte(post.Message)) != r.Hash || r.Parts != part.Receipt.Parts || r.RenderVersion != part.Receipt.RenderVersion || (!p.SkipAttachments && !sameArtifacts(r.Attachments, part.Receipt.Attachments)) {
+		return post, r, true, fmt.Errorf("%w: receipt mismatch", ErrConflict)
+	}
+	return post, r, true, nil
 }
 func (p *Publisher) verified(ctx context.Context, post mattermost.Post, a attachments.Artifact) (bool, error) {
 	if !slices.Contains(post.FileIDs, a.FileID) {
@@ -124,14 +131,17 @@ func (p *Publisher) verified(ctx context.Context, post mattermost.Post, a attach
 	}
 	return info.ID == a.FileID && info.PostID == post.ID, nil
 }
-func (p *Publisher) NoticeExists(kind, run string) bool {
-	for _, post := range p.Posts {
-		r, ok := p.receipt(post)
-		if ok && r.MessageID == kind && r.RunID == run && r.Hash == attachments.Hash([]byte(post.Message)) {
-			return true
-		}
+
+// A persisted failure notice records the fallback even after a manual edit.
+// Report the edit as a conflict without losing the text-only delivery decision.
+func (p *Publisher) FailureNotice(notice Part) (bool, error) {
+	_, _, found, err := p.find(notice)
+	if err != nil {
+		notice.AllowTextEdits = true
+		_, _, matched, check := p.find(notice)
+		return matched && check == nil, err
 	}
-	return false
+	return found, nil
 }
 func (p *Publisher) Rejected(revision string) (posts, transfers map[string]bool) {
 	transfers = map[string]bool{}

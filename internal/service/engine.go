@@ -185,27 +185,48 @@ func (e *Engine) publish(ctx context.Context, p *delivery.Publisher, s conversat
 	if err != nil {
 		return err
 	}
-	p.SkipAttachments = p.NoticeExists("attachments_failed", r.ID)
+	// Admission and rejection receipts still fail closed.
+	report := func(mid string, err error) error {
+		if !errors.Is(err, delivery.ErrConflict) {
+			return err
+		}
+		e.deliveryConflicts.Add(1)
+		logger := e.logger
+		if logger == nil {
+			logger = slog.Default()
+		}
+		logger.ErrorContext(ctx, "output delivery conflict", "class", "delivery_conflict",
+			"workflow", p.Key.Workflow, "channel", p.Key.Channel, "root", p.Key.Root,
+			"run", r.ID, "message_id", mid, "reason", err.Error())
+		return nil
+	}
+	// The notice fits even the minimum supported post size (64 characters).
+	notice := delivery.Parts(p.Key, s.ID, r.ID, "attachments_failed", "Could not deliver the result attachments.", env.Render, nil)[0]
+	stopped, noticeErr := p.FailureNotice(notice)
+	if noticeErr != nil {
+		if err := report(notice.Receipt.MessageID, noticeErr); err != nil {
+			return err
+		}
+	}
+	failAttachments := func() error {
+		if noticeErr == nil {
+			if err := report(notice.Receipt.MessageID, p.Publish(ctx, notice)); err != nil {
+				return err
+			}
+		}
+		p.SkipAttachments = true
+		return nil
+	}
+	p.SkipAttachments = stopped
 	defer func() { p.SkipAttachments = false }()
 	send := func(mid, text string, files []attachments.Artifact, kind string) (err error) {
-		// A bad output receipt must not block other messages or new inputs.
-		// Admission and rejection receipts still fail closed.
-		defer func() {
-			if errors.Is(err, delivery.ErrConflict) {
-				e.deliveryConflicts.Add(1)
-				logger := e.logger
-				if logger == nil {
-					logger = slog.Default()
-				}
-				logger.ErrorContext(ctx, "output delivery conflict", "class", "delivery_conflict",
-					"workflow", p.Key.Workflow, "channel", p.Key.Channel, "root", p.Key.Root,
-					"run", r.ID, "message_id", mid, "reason", err.Error())
-				err = nil
-			}
-		}()
+		defer func() { err = report(mid, err) }()
 		parts := delivery.Parts(p.Key, s.ID, r.ID, mid, text, env.Render, files)
 		if kind == "answer" && env.Render.Commentary {
-			parts = p.ReuseProgress(parts)
+			parts, err = p.ReuseProgress(parts)
+			if err != nil {
+				return err
+			}
 		}
 		for _, part := range parts {
 			if strings.TrimSpace(part.Text) == "" && (len(part.Receipt.Attachments) == 0 || p.SkipAttachments) {
@@ -216,12 +237,9 @@ func (e *Engine) publish(ctx context.Context, p *delivery.Publisher, s conversat
 				if !errors.Is(err, delivery.ErrUpload) {
 					return err
 				}
-				for _, notice := range delivery.Parts(p.Key, s.ID, r.ID, "attachments_failed", "Could not deliver the result attachments.", env.Render, nil) {
-					if err := p.Publish(ctx, notice); err != nil {
-						return err
-					}
+				if err := failAttachments(); err != nil {
+					return err
 				}
-				p.SkipAttachments = true
 				if strings.TrimSpace(part.Text) == "" {
 					continue
 				}
@@ -235,15 +253,14 @@ func (e *Engine) publish(ctx context.Context, p *delivery.Publisher, s conversat
 	messages := slices.Clone(s.Messages)
 	slices.SortStableFunc(messages, func(a, b conversation.Message) int { return a.Position - b.Position })
 	var output attachments.Output
-	stopped := p.NoticeExists("attachments_failed", r.ID)
+
 	if r.Terminal() && !stopped {
 		output, err = hookOutput(s, r, env, e.Bot.ID)
 		if err != nil {
-			if err = send("attachments_failed", "Could not deliver the result attachments.", nil, "notice"); err != nil {
+			if err = failAttachments(); err != nil {
 				return err
 			}
 			stopped = true
-			p.SkipAttachments = true
 			output.Files = nil
 		}
 	}
