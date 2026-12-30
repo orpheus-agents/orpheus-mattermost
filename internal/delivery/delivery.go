@@ -57,6 +57,7 @@ type Publisher struct {
 	BotID           string
 	Posts           []mattermost.Post
 	SkipAttachments bool
+	promoted        map[string]bool // Progress posts reused as answers in this pass.
 }
 
 func (p *Publisher) Refresh(ctx context.Context) error {
@@ -101,10 +102,10 @@ func (p *Publisher) find(part Part) (mattermost.Post, Receipt, bool, error) {
 			continue
 		}
 		if r.Hash != part.Receipt.Hash || !part.AllowTextEdits && attachments.Hash([]byte(post.Message)) != r.Hash || r.Parts != part.Receipt.Parts || r.RenderVersion != part.Receipt.RenderVersion || (!p.SkipAttachments && !sameArtifacts(r.Attachments, part.Receipt.Attachments)) {
-			return post, r, true, ErrConflict
+			return post, r, true, fmt.Errorf("%w: receipt mismatch", ErrConflict)
 		}
 		if ok {
-			return post, r, true, ErrConflict
+			return post, r, true, fmt.Errorf("%w: duplicate receipt", ErrConflict)
 		}
 		found, receipt, ok = post, r, true
 	}
@@ -240,7 +241,7 @@ func (p *Publisher) publishOne(ctx context.Context, part Part) error {
 				if post.ID == info.PostID {
 					r, ok := p.receipt(post)
 					if !ok || r.RunID != part.Receipt.RunID {
-						return ErrConflict
+						return fmt.Errorf("%w: foreign attachment", ErrConflict)
 					}
 					linked = true
 				}
@@ -251,7 +252,7 @@ func (p *Publisher) publishOne(ctx context.Context, part Part) error {
 					return readErr
 				}
 				if readErr == nil && existing.DeleteAt == 0 {
-					return ErrConflict
+					return fmt.Errorf("%w: foreign attachment", ErrConflict)
 				}
 			}
 		}

@@ -568,12 +568,20 @@ session can include the current Mattermost text.
 
 This rule applies only to agent answers and progress messages published by the
 connector. User and external-bot input handling, connector-generated notices,
-attachment verification, and receipt integrity checks remain unchanged. Conflicting
-receipt hashes, chunk metadata, or duplicate delivery identities still suspend
-the thread.
+attachment verification, and receipt integrity checks remain unchanged.
 
-Permanent POST failures and receipt conflicts suspend retries for that thread;
-run state remains observed, releasing capacity when no active run remains.
+OpenCode can turn a progress message into an answer with the same ID.
+Render version 6 gives progress its own delivery key. The connector reuses
+matching text chunks and posts the final files separately. Older runs keep
+their keys. A matching text-only receipt can still receive a separate file post.
+
+A conflicting output receipt blocks only that message. Each reconciliation
+that encounters the conflict logs its reason and increments
+`orpheus_mattermost_delivery_conflicts_total` once per skipped message.
+Other answers and new inputs can proceed.
+
+Permanent POST failures and conflicting input rejection receipts suspend retries
+for that thread. The connector keeps observing runs to release capacity.
 Inspect the thread and settings before reloading to reset retries. Deleted bot
 answers may be recreated. Exactly-once delivery across Mattermost and Orpheus is
 not guaranteed: `pending_post_id` supplements durable receipts but has a short TTL.

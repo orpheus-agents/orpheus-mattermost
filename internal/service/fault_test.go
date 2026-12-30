@@ -190,7 +190,7 @@ func TestFinalMessageOwnsFilesAndFailureRemainsVisible(t *testing.T) {
 					t.Fatal("files attached to wrong message", receipt.MessageID)
 				}
 			}
-			want := []string{"progress", "earlier", "final"}
+			want := []string{"progress:progress", "earlier", "final"}
 			if missingFile {
 				want[2] = "attachments_failed"
 			}

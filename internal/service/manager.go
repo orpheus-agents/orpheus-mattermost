@@ -41,7 +41,7 @@ func (m *Manager) Init(ctx context.Context) error {
 			return err
 		}
 		mm := mattermost.New(endpoint.BaseURL, token, cfg.HTTPTimeout.Value())
-		engine := &Engine{Config: cfg, MM: mm, API: m.API}
+		engine := &Engine{Config: cfg, MM: mm, API: m.API, logger: m.Logger}
 		if os.Getenv("AGENTBOX_API_KEY") != "" {
 			sandbox, err := agentbox.New(cfg, m.API, mm, m.Logger)
 			if err != nil {

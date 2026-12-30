@@ -39,10 +39,11 @@ func (p *Publisher) FirstAnswerAt(ctx context.Context, snapshot conversation.Sna
 			}
 			message = original
 		}
-		if !answers[answerKey{receipt.SessionID, receipt.RunID, message}] {
+		message, filesOnly := strings.CutPrefix(message, "answer_files:")
+		if !p.promoted[post.ID] && !answers[answerKey{receipt.SessionID, receipt.RunID, message}] {
 			continue
 		}
-		if !repair && strings.TrimSpace(post.Message) != "" {
+		if !repair && !filesOnly && strings.TrimSpace(post.Message) != "" {
 			first = at
 			continue
 		}

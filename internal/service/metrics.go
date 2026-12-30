@@ -16,10 +16,10 @@ type metricSource struct {
 }
 
 type connectorMetrics struct {
-	sources                           []metricSource
-	withSource                        bool
-	descs                             []*prometheus.Desc
-	readyDesc, waitDesc, rejectedDesc *prometheus.Desc
+	sources                                         []metricSource
+	withSource                                      bool
+	descs                                           []*prometheus.Desc
+	readyDesc, waitDesc, rejectedDesc, conflictDesc *prometheus.Desc
 }
 
 var queueWaitBounds = [...]float64{0.01, 0.05, 0.1, 0.5, 1, 5, 15, 60, 300}
@@ -63,6 +63,7 @@ func newConnectorMetrics(sources []metricSource, withSource bool) *connectorMetr
 	c.readyDesc = prometheus.NewDesc("orpheus_mattermost_ready_threads", "Runnable threads waiting for a worker, excluding backoff and future polls.", classes, nil)
 	c.waitDesc = prometheus.NewDesc("orpheus_mattermost_queue_wait_seconds", "Time a runnable thread waited for a worker, excluding backoff.", classes, nil)
 	c.rejectedDesc = prometheus.NewDesc("orpheus_mattermost_schedule_rejections_total", "Live notifications not admitted because the thread limit was reached; history replay can rediscover them.", labels, nil)
+	c.conflictDesc = prometheus.NewDesc("orpheus_mattermost_delivery_conflicts_total", "Output messages skipped due to a receipt conflict, counted on each reconciliation.", labels, nil)
 	return c
 }
 
@@ -73,6 +74,7 @@ func (c *connectorMetrics) Describe(ch chan<- *prometheus.Desc) {
 	ch <- c.readyDesc
 	ch <- c.waitDesc
 	ch <- c.rejectedDesc
+	ch <- c.conflictDesc
 }
 
 func (c *connectorMetrics) Collect(ch chan<- prometheus.Metric) {
@@ -106,6 +108,7 @@ func (c *connectorMetrics) Collect(ch chan<- prometheus.Metric) {
 		if c.withSource {
 			labels = []string{source.source}
 		}
+		ch <- prometheus.MustNewConstMetric(c.conflictDesc, prometheus.CounterValue, float64(r.Engine.deliveryConflicts.Load()), labels...)
 		ch <- prometheus.MustNewConstMetric(c.rejectedDesc, prometheus.CounterValue, float64(rejected), labels...)
 		for class := range workClasses {
 			classLabels := append(slices.Clone(labels), class.String())

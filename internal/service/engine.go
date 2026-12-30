@@ -6,9 +6,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/orpheus-agents/orpheus-mattermost/internal/agentbox"
@@ -68,6 +70,9 @@ type Engine struct {
 	Bot          mattermost.User
 	Reserve      func(conversation.Key, config.Workflow) bool
 	MaxPostChars int
+
+	logger            *slog.Logger
+	deliveryConflicts atomic.Uint64
 }
 
 func (e *Engine) get(key conversation.Key) (pending, bool) {
@@ -182,12 +187,31 @@ func (e *Engine) publish(ctx context.Context, p *delivery.Publisher, s conversat
 	}
 	p.SkipAttachments = p.NoticeExists("attachments_failed", r.ID)
 	defer func() { p.SkipAttachments = false }()
-	send := func(mid, text string, files []attachments.Artifact, allowTextEdits bool) error {
-		for _, part := range delivery.Parts(p.Key, s.ID, r.ID, mid, text, env.Render, files) {
+	send := func(mid, text string, files []attachments.Artifact, kind string) (err error) {
+		// A bad output receipt must not block other messages or new inputs.
+		// Admission and rejection receipts still fail closed.
+		defer func() {
+			if errors.Is(err, delivery.ErrConflict) {
+				e.deliveryConflicts.Add(1)
+				logger := e.logger
+				if logger == nil {
+					logger = slog.Default()
+				}
+				logger.ErrorContext(ctx, "output delivery conflict", "class", "delivery_conflict",
+					"workflow", p.Key.Workflow, "channel", p.Key.Channel, "root", p.Key.Root,
+					"run", r.ID, "message_id", mid, "reason", err.Error())
+				err = nil
+			}
+		}()
+		parts := delivery.Parts(p.Key, s.ID, r.ID, mid, text, env.Render, files)
+		if kind == "answer" && env.Render.Commentary {
+			parts = p.ReuseProgress(parts)
+		}
+		for _, part := range parts {
 			if strings.TrimSpace(part.Text) == "" && (len(part.Receipt.Attachments) == 0 || p.SkipAttachments) {
 				continue
 			}
-			part.AllowTextEdits = allowTextEdits
+			part.AllowTextEdits = (kind == "answer" || kind == "progress") && part.Text != ""
 			if err := p.Publish(ctx, part); err != nil {
 				if !errors.Is(err, delivery.ErrUpload) {
 					return err
@@ -215,7 +239,7 @@ func (e *Engine) publish(ctx context.Context, p *delivery.Publisher, s conversat
 	if r.Terminal() && !stopped {
 		output, err = hookOutput(s, r, env, e.Bot.ID)
 		if err != nil {
-			if err = send("attachments_failed", "Could not deliver the result attachments.", nil, false); err != nil {
+			if err = send("attachments_failed", "Could not deliver the result attachments.", nil, "notice"); err != nil {
 				return err
 			}
 			stopped = true
@@ -229,7 +253,7 @@ func (e *Engine) publish(ctx context.Context, p *delivery.Publisher, s conversat
 		}
 		if m.Kind == "progress" {
 			if env.Render.Commentary && strings.TrimSpace(m.Text) != "" {
-				if err = send(m.ID, m.Text, nil, true); err != nil {
+				if err = send(delivery.ProgressID(m.ID, env.Render.Version), m.Text, nil, m.Kind); err != nil {
 					return err
 				}
 			}
@@ -245,7 +269,7 @@ func (e *Engine) publish(ctx context.Context, p *delivery.Publisher, s conversat
 		if strings.TrimSpace(m.Text) == "" && len(files) == 0 {
 			continue
 		}
-		if err = send(m.ID, m.Text, files, true); err != nil {
+		if err = send(m.ID, m.Text, files, m.Kind); err != nil {
 			return err
 		}
 	}
@@ -253,12 +277,12 @@ func (e *Engine) publish(ctx context.Context, p *delivery.Publisher, s conversat
 		return nil
 	}
 	if r.FinalMessageID == "" && len(output.Files) > 0 {
-		if err = send("attachments_only", "", output.Files, false); err != nil {
+		if err = send("attachments_only", "", output.Files, "notice"); err != nil {
 			return err
 		}
 	}
 	if text := delivery.Failure(r, env.Render); text != "" {
-		return send("run_status", text, nil, false)
+		return send("run_status", text, nil, "notice")
 	}
 	return nil
 }
