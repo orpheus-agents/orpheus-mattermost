@@ -23,23 +23,24 @@ var ErrUpload = errors.New("attachment requires upload recovery")
 type Receipt struct {
 	// Older renderers used the same key for progress and answers. Mark new
 	// answer posts under that contract so replay can distinguish the two.
-	LegacyAnswer  bool                   `json:"legacy_answer,omitempty"`
-	Predecessor   string                 `json:"predecessor,omitempty"`
-	Schema        int                    `json:"schema"`
-	Source        string                 `json:"source"`
-	Workflow      string                 `json:"workflow"`
-	SessionID     string                 `json:"session_id"`
-	RunID         string                 `json:"run_id"`
-	MessageID     string                 `json:"message_id"`
-	Part          int                    `json:"part"`
-	Parts         int                    `json:"parts"`
-	Hash          string                 `json:"content_sha256"`
-	Attachments   []attachments.Artifact `json:"attachments"`
-	RenderVersion int                    `json:"render_version"`
-	TriggerIDs    []string               `json:"trigger_post_ids,omitempty"`
-	InputHash     string                 `json:"input_hash,omitempty"`
-	Revision      string                 `json:"revision,omitempty"`
-	InputVersions []conversation.Version `json:"input_versions,omitempty"`
+	LegacyProgress bool                   `json:"legacy_progress,omitempty"`
+	LegacyAnswer   bool                   `json:"legacy_answer,omitempty"`
+	Predecessor    string                 `json:"predecessor,omitempty"`
+	Schema         int                    `json:"schema"`
+	Source         string                 `json:"source"`
+	Workflow       string                 `json:"workflow"`
+	SessionID      string                 `json:"session_id"`
+	RunID          string                 `json:"run_id"`
+	MessageID      string                 `json:"message_id"`
+	Part           int                    `json:"part"`
+	Parts          int                    `json:"parts"`
+	Hash           string                 `json:"content_sha256"`
+	Attachments    []attachments.Artifact `json:"attachments"`
+	RenderVersion  int                    `json:"render_version"`
+	TriggerIDs     []string               `json:"trigger_post_ids,omitempty"`
+	InputHash      string                 `json:"input_hash,omitempty"`
+	Revision       string                 `json:"revision,omitempty"`
+	InputVersions  []conversation.Version `json:"input_versions,omitempty"`
 }
 type Part struct {
 	Receipt Receipt

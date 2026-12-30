@@ -18,7 +18,9 @@ func TestFirstAnswerAtForMissingAndRepairedAttachment(t *testing.T) {
 	part := Parts(key, "session", "run", "attachments_only", "",
 		conversation.Render{Version: 1, MaxChars: 64},
 		[]attachments.Artifact{{FileID: "file", ArtifactID: "artifact"}})[0]
-	p.RecordAnswer([]Part{part})
+	if err := p.RecordAnswer([]Part{part}); err != nil {
+		t.Fatal(err)
+	}
 	post := func(id string, at int64, text string, r Receipt, files ...string) mattermost.Post {
 		raw, err := json.Marshal(r)
 		if err != nil {
@@ -40,6 +42,20 @@ func TestFirstAnswerAtForMissingAndRepairedAttachment(t *testing.T) {
 	if at, err := p.FirstAnswerAt(t.Context()); err != nil || !at.Equal(time.UnixMilli(200)) {
 		t.Fatalf("successful repair must open the thread at its own timestamp: %v %v", at, err)
 	}
+	p = Publisher{Key: key, BotID: "bot", MM: mm, Posts: p.Posts[1:], SkipAttachments: true}
+	if err := p.RecordAnswer([]Part{part}); err != nil {
+		t.Fatal(err)
+	}
+	p.SkipAttachments = false
+	if at, err := p.FirstAnswerAt(t.Context()); err != nil || !at.Equal(time.UnixMilli(200)) {
+		t.Fatal("orphaned repair lost", at, err)
+	}
+	p.SkipAttachments = true
+	p.Posts = []mattermost.Post{post("one", 100, "", part.Receipt), post("two", 101, "", part.Receipt)}
+	if err := p.RecordAnswer([]Part{part}); !errors.Is(err, ErrConflict) {
+		t.Fatal("duplicate file-only fallback was not reported", err)
+	}
+
 }
 
 func TestPartialUploadKeepsVisibleTextBoundary(t *testing.T) {
@@ -60,7 +76,9 @@ func TestPartialUploadKeepsVisibleTextBoundary(t *testing.T) {
 		if err := p.Publish(t.Context(), part); err != nil {
 			t.Fatal(err)
 		}
-		p.RecordAnswer([]Part{part})
+		if err := p.RecordAnswer([]Part{part}); err != nil {
+			t.Fatal(err)
+		}
 		p.SkipAttachments = false
 		if at, err := p.FirstAnswerAt(t.Context()); err != nil || !at.Equal(time.UnixMilli(100)) {
 			t.Fatal("lost visible answer", at, err)

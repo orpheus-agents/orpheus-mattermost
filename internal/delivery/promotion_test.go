@@ -24,7 +24,7 @@ func TestPromotedChunksSurviveLostFileResponse(t *testing.T) {
 		if err := p.Refresh(t.Context()); err != nil {
 			return err
 		}
-		parts, err := p.ReuseProgress(Parts(p.Key, "session", "run", "answer", text, render, base.Receipt.Attachments))
+		parts, err := p.ReuseProgress(Parts(p.Key, "session", "run", "answer", text, render, base.Receipt.Attachments), nil)
 		if err != nil {
 			return err
 		}
@@ -36,8 +36,7 @@ func TestPromotedChunksSurviveLostFileResponse(t *testing.T) {
 				return err
 			}
 		}
-		p.RecordAnswer(parts)
-		return nil
+		return p.RecordAnswer(parts)
 	}
 	if err := pass(true); err == nil {
 		t.Fatal("expected lost response")
@@ -77,7 +76,7 @@ func TestChangedAnswerDoesNotReuseLaterProgress(t *testing.T) {
 	}
 	answer := strings.Repeat("b", 64) + suffix
 	for range 2 {
-		parts, err := p.ReuseProgress(Parts(p.Key, "session", "run", "answer", answer, render, nil))
+		parts, err := p.ReuseProgress(Parts(p.Key, "session", "run", "answer", answer, render, nil), nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -107,7 +106,7 @@ func TestGrowingAnswerKeepsEditedPrefixAndSendsFiles(t *testing.T) {
 			if err := p.Refresh(t.Context()); err != nil {
 				t.Fatal(err)
 			}
-			parts, err := p.ReuseProgress(Parts(p.Key, "session", "run", "answer", prefix+"suffix", render, base.Receipt.Attachments))
+			parts, err := p.ReuseProgress(Parts(p.Key, "session", "run", "answer", prefix+"suffix", render, base.Receipt.Attachments), nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -138,7 +137,7 @@ func TestShorterAnswerReusesOriginalChunkCount(t *testing.T) {
 			if err := p.Refresh(t.Context()); err != nil {
 				t.Fatal(err)
 			}
-			parts, err := p.ReuseProgress(Parts(p.Key, "session", "run", "answer", prefix, render, base.Receipt.Attachments))
+			parts, err := p.ReuseProgress(Parts(p.Key, "session", "run", "answer", prefix, render, base.Receipt.Attachments), nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -170,16 +169,69 @@ func TestVisiblePrefixAfterWhitespaceAndInvalidProgressBounds(t *testing.T) {
 		if err := p.Refresh(t.Context()); err != nil {
 			t.Fatal(err)
 		}
-		parts, err := p.ReuseProgress(Parts(p.Key, "session", "run", "answer", text, render, nil))
+		parts, err := p.ReuseProgress(Parts(p.Key, "session", "run", "answer", text, render, nil), nil)
 		if err != nil || !parts[1].reused {
 			t.Fatal("visible text repeated", version, err)
 		}
 		invalid := progress[1].Receipt
 		invalid.Parts = 1
 		mm.posts[0].Props[Property], _ = json.Marshal(invalid)
-		_, err = p.ReuseProgress(Parts(p.Key, "session", "run", "answer", "changed", render, nil))
+		_, err = p.ReuseProgress(Parts(p.Key, "session", "run", "answer", "changed", render, nil), nil)
 		if !errors.Is(err, ErrConflict) {
 			t.Fatal("invalid progress hidden by changed text", version, err)
 		}
+	}
+}
+
+func TestChangedSuffixAfterVisibleProgress(t *testing.T) {
+	for _, version := range []int{5, 6} {
+		p, mm, base := setup()
+		render := conversation.Render{Version: version, MaxChars: 64, Commentary: true}
+		prefix := strings.Repeat(" ", 64) + strings.Repeat("x", 64)
+		progress := Parts(p.Key, "session", "run", ProgressID("answer", version), prefix+"old", render, nil)
+		for _, part := range progress[1:] {
+			if err := p.Publish(t.Context(), part); err != nil {
+				t.Fatal(err)
+			}
+		}
+		mm.posts[0].Message = "edited"
+		mm.posts[0].CreateAt = 100
+		mm.posts[1].CreateAt = 110
+		for range 2 {
+			if err := p.Refresh(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			parts, err := p.ReuseProgress(Parts(p.Key, "session", "run", "answer", prefix+"new", render, base.Receipt.Attachments), new(time.UnixMilli(120)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, part := range parts {
+				if strings.TrimSpace(part.Text) == "" && len(part.Receipt.Attachments) == 0 {
+					continue
+				}
+				part.AllowTextEdits = true
+				if err := p.Publish(t.Context(), part); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		if mm.calls != 4 || mm.posts[0].Message != "edited" || mm.posts[2].Message != "new" || len(mm.posts[3].FileIDs) != 1 {
+			t.Fatal("wrong publication order", version, mm.posts)
+		}
+	}
+}
+
+func TestAmbiguousLegacyMismatchRemainsConflict(t *testing.T) {
+	p, mm, _ := setup()
+	render := conversation.Render{Version: 5, MaxChars: 64, Commentary: true}
+	if err := p.Publish(t.Context(), Parts(p.Key, "session", "run", "answer", "old", render, nil)[0]); err != nil {
+		t.Fatal(err)
+	}
+	parts, err := p.ReuseProgress(Parts(p.Key, "session", "run", "answer", "new", render, nil), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := p.Publish(t.Context(), parts[0]); !errors.Is(err, ErrConflict) || mm.calls != 1 {
+		t.Fatal("ambiguous receipt bypassed", err)
 	}
 }

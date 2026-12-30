@@ -223,13 +223,14 @@ func (e *Engine) publish(ctx context.Context, p *delivery.Publisher, s conversat
 		defer func() { err = report(mid, err) }()
 		parts := delivery.Parts(p.Key, s.ID, r.ID, mid, text, env.Render, files)
 		if kind == "answer" && env.Render.Commentary {
-			parts, err = p.ReuseProgress(parts)
+			parts, err = p.ReuseProgress(parts, r.FinishedAt)
 			if err != nil {
 				return err
 			}
 		}
 		for i := range parts {
 			part := &parts[i]
+			part.Receipt.LegacyProgress = part.Receipt.LegacyProgress || kind == "progress" && env.Render.Version < 6
 			part.AllowTextEdits = kind == "progress" || kind == "answer" && !strings.HasPrefix(part.Receipt.MessageID, "answer_files:")
 			if strings.TrimSpace(part.Text) == "" && (len(part.Receipt.Attachments) == 0 || p.SkipAttachments) {
 				continue
@@ -250,7 +251,7 @@ func (e *Engine) publish(ctx context.Context, p *delivery.Publisher, s conversat
 			}
 		}
 		if kind == "answer" || mid == "attachments_only" {
-			p.RecordAnswer(parts)
+			return p.RecordAnswer(parts)
 		}
 		return nil
 	}

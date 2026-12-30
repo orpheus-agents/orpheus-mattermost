@@ -8,30 +8,39 @@ import (
 
 // RecordAnswer runs only after every part has passed reconciliation. A reused
 // comment alone has no Mattermost publication time for its change of role.
-func (p *Publisher) RecordAnswer(parts []Part) {
+func (p *Publisher) RecordAnswer(parts []Part) error {
+	candidates := make([]Part, 0, len(parts))
 	for _, part := range parts {
 		if part.reused {
 			continue
 		}
-		if p.SkipAttachments || part.Receipt.LegacyAnswer {
-			// A partial upload can retain all original file references even
-			// when only the text survived. Recheck that exact receipt later.
-			_, r, found, err := p.find(part)
-			if err != nil || !found {
-				continue
+		// Repairs have their own identities. The sealed manifest lets us
+		// recognize a surviving repair even after deletion of the original.
+		for _, file := range part.Receipt.Attachments {
+			repair := repairPart(part, file)
+			if p.SkipAttachments {
+				if _, _, _, err := p.find(repair); err != nil {
+					return err
+				}
 			}
-			if part.Receipt.LegacyAnswer && !r.LegacyAnswer && len(r.Attachments) == 0 {
-				// A stale running snapshot may publish progress after the
-				// run completed. Creation time cannot prove this was an answer.
+			candidates = append(candidates, repair)
+		}
+		if p.SkipAttachments || part.Receipt.LegacyAnswer {
+			_, r, found, err := p.find(part)
+			if err != nil {
+				return err
+			}
+			if !found || part.Receipt.LegacyAnswer && !r.LegacyAnswer && len(r.Attachments) == 0 {
 				continue
 			}
 			part.Receipt = r
 		}
-		if strings.TrimSpace(part.Text) == "" && len(part.Receipt.Attachments) == 0 {
-			continue
+		if strings.TrimSpace(part.Text) != "" || len(part.Receipt.Attachments) > 0 {
+			candidates = append(candidates, part)
 		}
-		p.answers = append(p.answers, part)
 	}
+	p.answers = append(p.answers, candidates...)
+	return nil
 }
 
 // FirstAnswerAt revalidates the candidates against the refreshed thread.
@@ -46,10 +55,10 @@ func (p *Publisher) FirstAnswerAt(ctx context.Context) (time.Time, error) {
 	}
 	for _, part := range p.answers {
 		post, r, found, err := p.find(part)
-		if err != nil || !found || post.RootID != p.Key.Root {
+		if err != nil || !found || post.RootID != p.Key.Root || len(r.Attachments) != len(part.Receipt.Attachments) {
 			continue
 		}
-		if strings.TrimSpace(part.Text) != "" && strings.TrimSpace(post.Message) != "" {
+		if !strings.HasPrefix(r.MessageID, "attachment_repair:") && strings.TrimSpace(part.Text) != "" && strings.TrimSpace(post.Message) != "" {
 			consider(post.CreateAt)
 			continue
 		}
@@ -60,18 +69,7 @@ func (p *Publisher) FirstAnswerAt(ctx context.Context) (time.Time, error) {
 			}
 			if visible {
 				consider(post.CreateAt)
-				continue
-			}
-			repair, receipt, found, err := p.find(repairPart(part, artifact))
-			if err != nil || !found {
-				continue
-			}
-			visible, err = p.verified(ctx, repair, receipt.Attachments[0])
-			if err != nil {
-				return time.Time{}, err
-			}
-			if visible {
-				consider(repair.CreateAt)
+				break
 			}
 		}
 	}
