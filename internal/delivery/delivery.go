@@ -21,22 +21,26 @@ var ErrConflict = errors.New("delivery receipt conflict")
 var ErrUpload = errors.New("attachment requires upload recovery")
 
 type Receipt struct {
-	Predecessor   string                 `json:"predecessor,omitempty"`
-	Schema        int                    `json:"schema"`
-	Source        string                 `json:"source"`
-	Workflow      string                 `json:"workflow"`
-	SessionID     string                 `json:"session_id"`
-	RunID         string                 `json:"run_id"`
-	MessageID     string                 `json:"message_id"`
-	Part          int                    `json:"part"`
-	Parts         int                    `json:"parts"`
-	Hash          string                 `json:"content_sha256"`
-	Attachments   []attachments.Artifact `json:"attachments"`
-	RenderVersion int                    `json:"render_version"`
-	TriggerIDs    []string               `json:"trigger_post_ids,omitempty"`
-	InputHash     string                 `json:"input_hash,omitempty"`
-	Revision      string                 `json:"revision,omitempty"`
-	InputVersions []conversation.Version `json:"input_versions,omitempty"`
+	// Older renderers used the same key for progress and answers. Mark new
+	// answer posts under that contract so replay can distinguish the two.
+	LegacyProgress bool                   `json:"legacy_progress,omitempty"`
+	LegacyAnswer   bool                   `json:"legacy_answer,omitempty"`
+	Predecessor    string                 `json:"predecessor,omitempty"`
+	Schema         int                    `json:"schema"`
+	Source         string                 `json:"source"`
+	Workflow       string                 `json:"workflow"`
+	SessionID      string                 `json:"session_id"`
+	RunID          string                 `json:"run_id"`
+	MessageID      string                 `json:"message_id"`
+	Part           int                    `json:"part"`
+	Parts          int                    `json:"parts"`
+	Hash           string                 `json:"content_sha256"`
+	Attachments    []attachments.Artifact `json:"attachments"`
+	RenderVersion  int                    `json:"render_version"`
+	TriggerIDs     []string               `json:"trigger_post_ids,omitempty"`
+	InputHash      string                 `json:"input_hash,omitempty"`
+	Revision       string                 `json:"revision,omitempty"`
+	InputVersions  []conversation.Version `json:"input_versions,omitempty"`
 }
 type Part struct {
 	Receipt Receipt
@@ -44,6 +48,7 @@ type Part struct {
 	// AllowTextEdits preserves later Mattermost edits to agent answers and progress.
 	// Receipt identity, original content hash, render contract and files still match.
 	AllowTextEdits bool
+	reused         bool
 }
 type Source interface {
 	Post(context.Context, string) (mattermost.Post, error)
@@ -57,6 +62,7 @@ type Publisher struct {
 	BotID           string
 	Posts           []mattermost.Post
 	SkipAttachments bool
+	answers         []Part // Successfully reconciled answer candidates for this pass.
 }
 
 func (p *Publisher) Refresh(ctx context.Context) error {
@@ -91,24 +97,34 @@ func sameArtifacts(a, b []attachments.Artifact) bool {
 	}
 	return true
 }
-func (p *Publisher) find(part Part) (mattermost.Post, Receipt, bool, error) {
+func (p *Publisher) lookup(key Receipt) (mattermost.Post, Receipt, bool, error) {
 	var found mattermost.Post
 	var receipt Receipt
 	ok := false
 	for _, post := range p.Posts {
 		r, valid := p.receipt(post)
-		if !valid || !sameKey(r, part.Receipt) {
+		if !valid || !sameKey(r, key) {
 			continue
 		}
-		if r.Hash != part.Receipt.Hash || !part.AllowTextEdits && attachments.Hash([]byte(post.Message)) != r.Hash || r.Parts != part.Receipt.Parts || r.RenderVersion != part.Receipt.RenderVersion || (!p.SkipAttachments && !sameArtifacts(r.Attachments, part.Receipt.Attachments)) {
-			return post, r, true, ErrConflict
-		}
 		if ok {
-			return post, r, true, ErrConflict
+			return post, r, true, fmt.Errorf("%w: duplicate receipt", ErrConflict)
 		}
 		found, receipt, ok = post, r, true
 	}
 	return found, receipt, ok, nil
+}
+func (p *Publisher) find(part Part) (mattermost.Post, Receipt, bool, error) {
+	post, r, found, err := p.lookup(part.Receipt)
+	if err != nil || !found {
+		return post, r, found, err
+	}
+	// Only answer text can be posted without its requested files. A
+	// file-only post or repair must always carry the manifest entries.
+	fallback := p.SkipAttachments && len(r.Attachments) == 0 && len(post.FileIDs) == 0 && strings.TrimSpace(part.Text) != "" && !strings.HasPrefix(r.MessageID, "attachment_repair:")
+	if r.Hash != part.Receipt.Hash || !part.AllowTextEdits && attachments.Hash([]byte(post.Message)) != r.Hash || r.Parts != part.Receipt.Parts || r.RenderVersion != part.Receipt.RenderVersion || (!fallback && !sameArtifacts(r.Attachments, part.Receipt.Attachments)) {
+		return post, r, true, fmt.Errorf("%w: receipt mismatch", ErrConflict)
+	}
+	return post, r, true, nil
 }
 func (p *Publisher) verified(ctx context.Context, post mattermost.Post, a attachments.Artifact) (bool, error) {
 	if !slices.Contains(post.FileIDs, a.FileID) {
@@ -123,15 +139,31 @@ func (p *Publisher) verified(ctx context.Context, post mattermost.Post, a attach
 	}
 	return info.ID == a.FileID && info.PostID == post.ID, nil
 }
-func (p *Publisher) NoticeExists(kind, run string) bool {
+
+// A manual edit or a duplicate is a conflict, but the fallback decision
+// survives as long as one valid receipt records the original failure.
+func (p *Publisher) FailureNotice(notice Part) (bool, error) {
+	var conflict error
+	seen := false
 	for _, post := range p.Posts {
 		r, ok := p.receipt(post)
-		if ok && r.MessageID == kind && r.RunID == run && r.Hash == attachments.Hash([]byte(post.Message)) {
-			return true
+		if !ok || !sameKey(r, notice.Receipt) {
+			continue
 		}
+		if r.Hash != notice.Receipt.Hash || r.Parts != notice.Receipt.Parts || r.RenderVersion != notice.Receipt.RenderVersion || len(r.Attachments) != 0 {
+			conflict = fmt.Errorf("%w: receipt mismatch", ErrConflict)
+			continue
+		}
+		if seen {
+			conflict = fmt.Errorf("%w: duplicate receipt", ErrConflict)
+		} else if attachments.Hash([]byte(post.Message)) != r.Hash {
+			conflict = fmt.Errorf("%w: edited failure notice", ErrConflict)
+		}
+		seen = true
 	}
-	return false
+	return seen, conflict
 }
+
 func (p *Publisher) Rejected(revision string) (posts, transfers map[string]bool) {
 	transfers = map[string]bool{}
 	ids := map[string]bool{}
@@ -157,6 +189,18 @@ func (p *Publisher) Rejected(revision string) (posts, transfers map[string]bool)
 	return ids, transfers
 }
 
+func repairPart(part Part, artifact attachments.Artifact) Part {
+	repair := part
+	repair.Text = "Attachment for the answer."
+	repair.AllowTextEdits = false
+	repair.Receipt.MessageID = "attachment_repair:" + part.Receipt.MessageID + ":" + artifact.ArtifactID
+	repair.Receipt.Part = 0
+	repair.Receipt.Parts = 1
+	repair.Receipt.Hash = attachments.Hash([]byte(repair.Text))
+	repair.Receipt.Attachments = []attachments.Artifact{artifact}
+	return repair
+}
+
 // Publish verifies persisted receipts first. Partial attachment creates a repair
 // post with no repeated answer text. Missing uploads are reported without sandbox recovery.
 func (p *Publisher) Publish(ctx context.Context, part Part) error {
@@ -176,14 +220,7 @@ func (p *Publisher) Publish(ctx context.Context, part Part) error {
 			if ok {
 				continue
 			}
-			repair := part
-			repair.Text = "Attachment for the answer."
-			repair.AllowTextEdits = false
-			repair.Receipt.MessageID = "attachment_repair:" + part.Receipt.MessageID + ":" + a.ArtifactID
-			repair.Receipt.Part = 0
-			repair.Receipt.Parts = 1
-			repair.Receipt.Hash = attachments.Hash([]byte(repair.Text))
-			repair.Receipt.Attachments = []attachments.Artifact{part.Receipt.Attachments[i]}
+			repair := repairPart(part, part.Receipt.Attachments[i])
 			// The repair has its own receipt, so it remains idempotent after reupload.
 			if e = p.publishOne(ctx, repair); e != nil {
 				return e
@@ -240,7 +277,7 @@ func (p *Publisher) publishOne(ctx context.Context, part Part) error {
 				if post.ID == info.PostID {
 					r, ok := p.receipt(post)
 					if !ok || r.RunID != part.Receipt.RunID {
-						return ErrConflict
+						return fmt.Errorf("%w: foreign attachment", ErrConflict)
 					}
 					linked = true
 				}
@@ -251,7 +288,7 @@ func (p *Publisher) publishOne(ctx context.Context, part Part) error {
 					return readErr
 				}
 				if readErr == nil && existing.DeleteAt == 0 {
-					return ErrConflict
+					return fmt.Errorf("%w: foreign attachment", ErrConflict)
 				}
 			}
 		}

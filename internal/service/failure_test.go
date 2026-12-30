@@ -9,7 +9,7 @@ import (
 )
 
 func TestFailureNoticeSurvivesReplay(t *testing.T) {
-	for version := 1; version <= 5; version++ {
+	for version := 1; version <= 6; version++ {
 		t.Run(fmt.Sprint(version), func(t *testing.T) {
 			e, api, mm, _, key := fixture(t)
 			w := e.Config.Workflows[0]
@@ -23,7 +23,7 @@ func TestFailureNoticeSurvivesReplay(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if env.Render.Version != 5 {
+			if env.Render.Version != 6 {
 				t.Fatalf("new run uses renderer %d", env.Render.Version)
 			}
 			env.Render.Version = version

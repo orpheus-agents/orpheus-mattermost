@@ -6,9 +6,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/orpheus-agents/orpheus-mattermost/internal/agentbox"
@@ -68,6 +70,9 @@ type Engine struct {
 	Bot          mattermost.User
 	Reserve      func(conversation.Key, config.Workflow) bool
 	MaxPostChars int
+
+	logger            *slog.Logger
+	deliveryConflicts atomic.Uint64
 }
 
 func (e *Engine) get(key conversation.Key) (pending, bool) {
@@ -180,46 +185,88 @@ func (e *Engine) publish(ctx context.Context, p *delivery.Publisher, s conversat
 	if err != nil {
 		return err
 	}
-	p.SkipAttachments = p.NoticeExists("attachments_failed", r.ID)
+	// Admission and rejection receipts still fail closed.
+	report := func(mid string, err error) error {
+		if !errors.Is(err, delivery.ErrConflict) {
+			return err
+		}
+		e.deliveryConflicts.Add(1)
+		logger := e.logger
+		if logger == nil {
+			logger = slog.Default()
+		}
+		logger.ErrorContext(ctx, "output delivery conflict", "class", "delivery_conflict",
+			"workflow", p.Key.Workflow, "channel", p.Key.Channel, "root", p.Key.Root,
+			"run", r.ID, "message_id", mid, "reason", err.Error())
+		return nil
+	}
+	// The notice fits even the minimum supported post size (64 characters).
+	notice := delivery.Parts(p.Key, s.ID, r.ID, "attachments_failed", "Could not deliver the result attachments.", env.Render, nil)[0]
+	stopped, noticeErr := p.FailureNotice(notice)
+	if noticeErr != nil {
+		if err := report(notice.Receipt.MessageID, noticeErr); err != nil {
+			return err
+		}
+	}
+	failAttachments := func() error {
+		if !stopped && noticeErr == nil {
+			if err := report(notice.Receipt.MessageID, p.Publish(ctx, notice)); err != nil {
+				return err
+			}
+		}
+		p.SkipAttachments = true
+		return nil
+	}
+	p.SkipAttachments = stopped
 	defer func() { p.SkipAttachments = false }()
-	send := func(mid, text string, files []attachments.Artifact, allowTextEdits bool) error {
-		for _, part := range delivery.Parts(p.Key, s.ID, r.ID, mid, text, env.Render, files) {
+	send := func(mid, text string, files []attachments.Artifact, kind string) (err error) {
+		defer func() { err = report(mid, err) }()
+		parts := delivery.Parts(p.Key, s.ID, r.ID, mid, text, env.Render, files)
+		if kind == "answer" && env.Render.Commentary {
+			parts, err = p.ReuseProgress(parts, r.FinishedAt)
+			if err != nil {
+				return err
+			}
+		}
+		for i := range parts {
+			part := &parts[i]
+			part.Receipt.LegacyProgress = part.Receipt.LegacyProgress || kind == "progress" && env.Render.Version < 6
+			part.AllowTextEdits = kind == "progress" || kind == "answer" && !strings.HasPrefix(part.Receipt.MessageID, "answer_files:")
 			if strings.TrimSpace(part.Text) == "" && (len(part.Receipt.Attachments) == 0 || p.SkipAttachments) {
 				continue
 			}
-			part.AllowTextEdits = allowTextEdits
-			if err := p.Publish(ctx, part); err != nil {
+			if err := p.Publish(ctx, *part); err != nil {
 				if !errors.Is(err, delivery.ErrUpload) {
 					return err
 				}
-				for _, notice := range delivery.Parts(p.Key, s.ID, r.ID, "attachments_failed", "Could not deliver the result attachments.", env.Render, nil) {
-					if err := p.Publish(ctx, notice); err != nil {
-						return err
-					}
+				if err := failAttachments(); err != nil {
+					return err
 				}
-				p.SkipAttachments = true
 				if strings.TrimSpace(part.Text) == "" {
 					continue
 				}
-				if err := p.Publish(ctx, part); err != nil {
+				if err := p.Publish(ctx, *part); err != nil {
 					return err
 				}
 			}
+		}
+		if kind == "answer" || mid == "attachments_only" {
+			return p.RecordAnswer(parts)
 		}
 		return nil
 	}
 	messages := slices.Clone(s.Messages)
 	slices.SortStableFunc(messages, func(a, b conversation.Message) int { return a.Position - b.Position })
 	var output attachments.Output
-	stopped := p.NoticeExists("attachments_failed", r.ID)
-	if r.Terminal() && !stopped {
+
+	// Even after fallback the manifest identifies delivered files. Reading
+	// it does not rerun the hook or retry failed uploads.
+	if r.Terminal() {
 		output, err = hookOutput(s, r, env, e.Bot.ID)
 		if err != nil {
-			if err = send("attachments_failed", "Could not deliver the result attachments.", nil, false); err != nil {
+			if err = failAttachments(); err != nil {
 				return err
 			}
-			stopped = true
-			p.SkipAttachments = true
 			output.Files = nil
 		}
 	}
@@ -229,7 +276,7 @@ func (e *Engine) publish(ctx context.Context, p *delivery.Publisher, s conversat
 		}
 		if m.Kind == "progress" {
 			if env.Render.Commentary && strings.TrimSpace(m.Text) != "" {
-				if err = send(m.ID, m.Text, nil, true); err != nil {
+				if err = send(delivery.ProgressID(m.ID, env.Render.Version), m.Text, nil, m.Kind); err != nil {
 					return err
 				}
 			}
@@ -239,13 +286,13 @@ func (e *Engine) publish(ctx context.Context, p *delivery.Publisher, s conversat
 			continue
 		}
 		var files []attachments.Artifact
-		if m.ID == r.FinalMessageID && !stopped {
+		if m.ID == r.FinalMessageID {
 			files = output.Files
 		}
 		if strings.TrimSpace(m.Text) == "" && len(files) == 0 {
 			continue
 		}
-		if err = send(m.ID, m.Text, files, true); err != nil {
+		if err = send(m.ID, m.Text, files, m.Kind); err != nil {
 			return err
 		}
 	}
@@ -253,12 +300,12 @@ func (e *Engine) publish(ctx context.Context, p *delivery.Publisher, s conversat
 		return nil
 	}
 	if r.FinalMessageID == "" && len(output.Files) > 0 {
-		if err = send("attachments_only", "", output.Files, false); err != nil {
+		if err = send("attachments_only", "", output.Files, "notice"); err != nil {
 			return err
 		}
 	}
 	if text := delivery.Failure(r, env.Render); text != "" {
-		return send("run_status", text, nil, false)
+		return send("run_status", text, nil, "notice")
 	}
 	return nil
 }
@@ -448,7 +495,7 @@ func (e *Engine) reconcile(ctx context.Context, w config.Workflow, key conversat
 	builder := conversation.Builder{Source: e.MM, Config: e.Config, Workflow: w, Bot: e.Bot}
 	if channel.Type == "O" && w.AutoContinueSingleHumanThreads != nil && *w.AutoContinueSingleHumanThreads {
 		builder.ThreadPosts = p.Posts
-		builder.FirstAnswerAt, err = p.FirstAnswerAt(ctx, snapshot)
+		builder.FirstAnswerAt, err = p.FirstAnswerAt(ctx)
 		if err != nil {
 			return err
 		}

@@ -1,61 +1,92 @@
 package delivery
 
 import (
+	"cmp"
 	"context"
+	"slices"
 	"strings"
 	"time"
 
-	"github.com/orpheus-agents/orpheus-mattermost/internal/conversation"
+	"github.com/orpheus-agents/orpheus-mattermost/internal/mattermost"
 )
 
-// FirstAnswerAt finds the earliest published answer still visible in the thread.
-func (p *Publisher) FirstAnswerAt(ctx context.Context, snapshot conversation.Snapshot) (time.Time, error) {
-	type answerKey struct{ session, run, message string }
-	answers := make(map[answerKey]bool)
-	for _, s := range snapshot.Sessions {
-		for _, m := range s.Messages {
-			if m.Role == "assistant" && m.Kind == "answer" && m.Position >= 0 {
-				answers[answerKey{s.ID, m.RunID, m.ID}] = true
-			}
-		}
-		for _, r := range s.Runs {
-			if r.Terminal() && r.FinalMessageID == "" {
-				answers[answerKey{s.ID, r.ID, "attachments_only"}] = true
-			}
-		}
-	}
-	var first time.Time
-	for _, post := range p.Posts {
-		receipt, ok := p.receipt(post)
-		at := time.UnixMilli(post.CreateAt)
-		if !ok || post.RootID != p.Key.Root || (!first.IsZero() && !at.Before(first)) {
+// RecordAnswer runs only after every part has passed reconciliation. A reused
+// comment alone has no Mattermost publication time for its change of role.
+func (p *Publisher) RecordAnswer(parts []Part) error {
+	candidates := make([]Part, 0, len(parts))
+	for _, part := range parts {
+		if part.reused || strings.TrimSpace(part.Text) == "" && len(part.Receipt.Attachments) == 0 {
 			continue
 		}
-		message, repair := strings.CutPrefix(receipt.MessageID, "attachment_repair:")
-		if repair {
-			original, artifactID, valid := strings.CutLast(message, ":")
-			if !valid || len(receipt.Attachments) != 1 || artifactID != receipt.Attachments[0].ArtifactID {
+		// Repairs have their own identities. The sealed manifest lets us
+		// recognize a surviving repair even after deletion of the original.
+		for _, file := range part.Receipt.Attachments {
+			repair := repairPart(part, file)
+			if p.SkipAttachments {
+				if _, _, _, err := p.find(repair); err != nil {
+					return err
+				}
+			}
+			candidates = append(candidates, repair)
+		}
+		if p.SkipAttachments || part.Receipt.LegacyAnswer {
+			_, r, found, err := p.find(part)
+			if err != nil {
+				return err
+			}
+			if !found || part.Receipt.LegacyAnswer && !r.LegacyAnswer && len(r.Attachments) == 0 {
 				continue
 			}
-			message = original
+			part.Receipt = r
 		}
-		if !answers[answerKey{receipt.SessionID, receipt.RunID, message}] {
+		if strings.TrimSpace(part.Text) != "" || len(part.Receipt.Attachments) > 0 {
+			candidates = append(candidates, part)
+		}
+	}
+	p.answers = append(p.answers, candidates...)
+	return nil
+}
+
+// FirstAnswerAt revalidates the candidates against the refreshed thread.
+// For file-only posts the visible upload or its repair supplies the boundary.
+func (p *Publisher) FirstAnswerAt(ctx context.Context) (time.Time, error) {
+	type candidate struct {
+		post    mattermost.Post
+		receipt Receipt
+		text    bool
+	}
+	candidates := make([]candidate, 0, len(p.answers))
+	for _, part := range p.answers {
+		post, r, found, err := p.find(part)
+		if err != nil || !found || post.RootID != p.Key.Root || len(r.Attachments) != len(part.Receipt.Attachments) {
 			continue
 		}
-		if !repair && strings.TrimSpace(post.Message) != "" {
-			first = at
-			continue
+		text := !strings.HasPrefix(r.MessageID, "attachment_repair:") && strings.TrimSpace(part.Text) != "" && strings.TrimSpace(post.Message) != ""
+		candidates = append(candidates, candidate{post, r, text})
+	}
+	// A later file service outage cannot change an earlier answer boundary.
+	slices.SortFunc(candidates, func(a, b candidate) int {
+		if n := cmp.Compare(a.post.CreateAt, b.post.CreateAt); n != 0 || a.text == b.text {
+			return n
 		}
-		for _, artifact := range receipt.Attachments {
-			visible, err := p.verified(ctx, post, artifact)
+		if a.text {
+			return -1
+		}
+		return 1
+	})
+	for _, c := range candidates {
+		if c.text {
+			return time.UnixMilli(c.post.CreateAt), nil
+		}
+		for _, artifact := range c.receipt.Attachments {
+			visible, err := p.verified(ctx, c.post, artifact)
 			if err != nil {
 				return time.Time{}, err
 			}
 			if visible {
-				first = at
-				break
+				return time.UnixMilli(c.post.CreateAt), nil
 			}
 		}
 	}
-	return first, nil
+	return time.Time{}, nil
 }

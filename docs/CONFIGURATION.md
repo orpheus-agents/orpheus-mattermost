@@ -122,10 +122,10 @@ disabled. Check `GET /api/v4/users/{human-user-id}` with the connector token bef
 deployment; do not infer availability from the bot's own profile. If email is
 absent, the agent must not guess the schedule owner.
 
-New inputs use renderer version 5. Rolling back to a version 4 connector
-stops reconciliation of threads with version 5 inputs. The connector reports
+New inputs use renderer version 6. Every deployment, including a rollback,
+must read version 6 once a thread accepts such an input. An older binary reports
 `foreign input in owned Orpheus session` before it can replay receipts or
-accept later messages. Deploy an image that reads version 5 to resume processing.
+accept later messages. This also applies after the run finishes.
 
 Cancellation notices distinguish timeouts, stop requests and token limits.
 A missing or unknown reason produces `Run cancelled.`
@@ -325,8 +325,13 @@ Orpheus publishes its first answer. Text, uploaded files, and meaningful cards
 all qualify as reply content. This counts authors of the root and visible
 replies, excluding bots, webhooks and system posts. Bots and webhooks cannot
 continue implicitly, including authors listed in `trigger_bot_ids`. A progress
-post or a technical notice does not open this mode. Outside this case,
-subsequent channel requests require an address even when `start_on_mention=false`.
+post or a technical notice does not open this mode. If an answer reuses
+a progress post, the first newly published answer chunk or verified file opens
+this mode. Reclassifying existing text alone or skipping a conflicting answer
+does not qualify. Renderers 1–5 shared progress and answer IDs. When commentary
+was enabled, older text-only receipts without an explicit `legacy_answer` marker
+cannot prove that an answer was published. Address the bot until it publishes
+a verifiable answer, even when `start_on_mention=false`.
 
 Set `AUTO_CONTINUE_FROM` once to the installation's activation time in UTC
 RFC3339 and keep it stable across restarts and upgrades. Configuration validation
@@ -568,12 +573,20 @@ session can include the current Mattermost text.
 
 This rule applies only to agent answers and progress messages published by the
 connector. User and external-bot input handling, connector-generated notices,
-attachment verification, and receipt integrity checks remain unchanged. Conflicting
-receipt hashes, chunk metadata, or duplicate delivery identities still suspend
-the thread.
+attachment verification, and receipt integrity checks remain unchanged.
 
-Permanent POST failures and receipt conflicts suspend retries for that thread;
-run state remains observed, releasing capacity when no active run remains.
+OpenCode can turn a progress message into an answer with the same ID.
+Render version 6 gives progress its own delivery key. The connector reuses
+a matching prefix of text chunks and posts the final files separately. Older runs keep
+their keys. A matching text-only receipt can still receive a separate file post.
+
+A conflicting output receipt blocks only that message. Each reconciliation
+that encounters the conflict logs its reason and increments
+`orpheus_mattermost_delivery_conflicts_total` once per skipped message.
+Other answers and new inputs can proceed.
+
+Permanent POST failures and conflicting input rejection receipts suspend retries
+for that thread. The connector keeps observing runs to release capacity.
 Inspect the thread and settings before reloading to reset retries. Deleted bot
 answers may be recreated. Exactly-once delivery across Mattermost and Orpheus is
 not guaranteed: `pending_post_id` supplements durable receipts but has a short TTL.

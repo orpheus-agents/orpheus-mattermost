@@ -129,7 +129,7 @@ func (s outputSource) File(_ context.Context, id string) (mattermost.FileInfo, e
 }
 
 func TestFinalMessageOwnsFilesAndFailureRemainsVisible(t *testing.T) {
-	for _, scenario := range []string{"multiple-answers", "commentary-disabled", "file-only", "whitespace-file", "whitespace-missing-file", "failed"} {
+	for _, scenario := range []string{"multiple-answers", "commentary-disabled", "file-only", "whitespace-file", "whitespace-missing-file", "conflicting-notice", "failed"} {
 		t.Run(scenario, func(t *testing.T) {
 			e, api, mm, _, key := fixture(t)
 			w := e.Config.Workflows[0]
@@ -166,17 +166,36 @@ func TestFinalMessageOwnsFilesAndFailureRemainsVisible(t *testing.T) {
 			raw, _ := json.Marshal(output)
 			r.Hooks = []conversation.Hook{{Name: "after_run", Status: "completed", Completeness: "complete", Output: string(raw)}}
 			source := outputSource{fakeSource: mm, file: mattermost.FileInfo{ID: file.FileID, Name: file.Name, Size: file.Size}}
-			if missingFile {
+			conflicting := scenario == "conflicting-notice"
+			if conflicting {
+				notice := delivery.Parts(key, s.ID, r.ID, "attachments_failed", "Could not deliver the result attachments.", env.Render, nil)[0]
+				publisher := delivery.Publisher{MM: mm, Key: key, BotID: mm.bot}
+				if err := publisher.Publish(t.Context(), notice); err != nil {
+					t.Fatal(err)
+				}
+				mm.posts[1].Message = "edited notice"
+			}
+			if missingFile || conflicting {
 				source.file = mattermost.FileInfo{}
 			}
 			e.MM = source
-			for range 2 {
+			for pass := range 2 {
 				p := &delivery.Publisher{MM: e.MM, Key: key, BotID: mm.bot}
 				if err := p.Refresh(t.Context()); err != nil {
 					t.Fatal(err)
 				}
 				if err := e.publish(t.Context(), p, s, r); err != nil {
 					t.Fatal(err)
+				}
+				if scenario == "file-only" {
+					if pass == 0 {
+						mm.posts[len(mm.posts)-1].Message = "added caption"
+					} else {
+						at, err := p.FirstAnswerAt(t.Context())
+						if err != nil || at.IsZero() || e.deliveryConflicts.Load() != 0 || mm.posts[len(mm.posts)-1].Message != "added caption" {
+							t.Fatal("edited file-only answer rejected", at, err)
+						}
+					}
 				}
 			}
 			var messages []string
@@ -186,13 +205,19 @@ func TestFinalMessageOwnsFilesAndFailureRemainsVisible(t *testing.T) {
 					continue
 				}
 				messages = append(messages, receipt.MessageID)
-				if (len(post.FileIDs) == 1) != (receipt.MessageID == "final" && !missingFile) {
+				if (len(post.FileIDs) == 1) != (receipt.MessageID == "final" && !missingFile && !conflicting) {
 					t.Fatal("files attached to wrong message", receipt.MessageID)
 				}
 			}
-			want := []string{"progress", "earlier", "final"}
+			want := []string{"progress:progress", "earlier", "final"}
 			if missingFile {
 				want[2] = "attachments_failed"
+			}
+			if conflicting {
+				want = append([]string{"attachments_failed"}, want...)
+				if e.deliveryConflicts.Load() != 2 || mm.posts[len(mm.posts)-1].Message != finalText {
+					t.Fatal("notice conflict suppressed text or escaped accounting")
+				}
 			}
 			if scenario == "commentary-disabled" {
 				want = want[1:]
