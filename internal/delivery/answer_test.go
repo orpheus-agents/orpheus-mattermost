@@ -1,6 +1,7 @@
 package delivery
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"testing"
@@ -103,6 +104,43 @@ func TestFallbackRejectsEmptyFileReceipts(t *testing.T) {
 		}
 		if err := p.RecordAnswer([]Part{part}); !errors.Is(err, ErrConflict) {
 			t.Fatal("empty receipt accepted", repair, err)
+		}
+	}
+}
+
+type unavailableFiles struct{ *fakeMM }
+
+func (unavailableFiles) File(context.Context, string) (mattermost.FileInfo, error) {
+	return mattermost.FileInfo{}, &mattermost.HTTPError{Status: 503}
+}
+
+func TestFirstAnswerStopsBeforeLaterUnavailableFile(t *testing.T) {
+	p, mm, base := setup()
+	render := conversation.Render{Version: 6, MaxChars: 64}
+	file := Parts(p.Key, "session", "run", "files", "", render, base.Receipt.Attachments)[0]
+	text := Parts(p.Key, "session", "run", "text", "answer", render, nil)[0]
+	for _, part := range []Part{file, text} {
+		if err := p.Publish(t.Context(), part); err != nil {
+			t.Fatal(err)
+		}
+		if err := p.RecordAnswer([]Part{part}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	p.MM = unavailableFiles{mm}
+	mm.posts[1].CreateAt = 100
+	for _, ms := range []int64{200, 100, 50} {
+		mm.posts[0].CreateAt = ms
+		if err := p.Refresh(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		at, err := p.FirstAnswerAt(t.Context())
+		if ms < 100 {
+			if mattermost.Status(err) != 503 {
+				t.Fatal("earlier error ignored", err)
+			}
+		} else if err != nil || !at.Equal(time.UnixMilli(100)) {
+			t.Fatal(at, err)
 		}
 	}
 }

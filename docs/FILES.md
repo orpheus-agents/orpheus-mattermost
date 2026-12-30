@@ -124,7 +124,8 @@ A lost upload response can leave an unused file on the server.
 If hook output is unavailable or an uploaded file has disappeared, the connector
 publishes one durable `attachments_failed` notice and delivers the available text.
 Replay verifies surviving files against the sealed manifest without retrying failed uploads.
-Matching duplicate failure notices preserve this decision and count as a conflict.
+A valid failure receipt preserves this decision even if another copy conflicts.
+The connector reports the duplicate separately.
 When Orpheus explicitly skips export on cancellation, renderer 5 omits the
 attachment failure notice. The connector still delivers available answers,
 enabled progress messages and the cancellation notice.

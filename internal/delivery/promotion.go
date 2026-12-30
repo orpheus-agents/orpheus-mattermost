@@ -16,11 +16,17 @@ func ProgressID(mid string, version int) string {
 	return "progress:" + mid
 }
 
+type progressChunk struct {
+	Receipt
+	at int64
+	id string
+}
+
 // Validate the original delivery independently of the size and text of
 // the eventual answer. Even a discarded suffix must have valid identities.
-func (p *Publisher) progressReceipts(first Receipt, finished *time.Time) (map[int]Receipt, error) {
+func (p *Publisher) progressReceipts(first Receipt, finished *time.Time) (map[int]progressChunk, error) {
 	mid := ProgressID(first.MessageID, first.RenderVersion)
-	receipts := make(map[int]Receipt)
+	receipts := make(map[int]progressChunk)
 	seen := make(map[int]bool)
 	total := 0
 	for _, post := range p.Posts {
@@ -50,7 +56,7 @@ func (p *Publisher) progressReceipts(first Receipt, finished *time.Time) (map[in
 		if mid == first.MessageID && finished != nil && post.CreateAt > 0 && post.CreateAt < finished.UnixMilli() {
 			r.LegacyProgress = true
 		}
-		receipts[r.Part] = r
+		receipts[r.Part] = progressChunk{r, post.CreateAt, post.ID}
 	}
 	return receipts, nil
 }
@@ -67,6 +73,7 @@ func (p *Publisher) ReuseProgress(parts []Part, finished *time.Time) ([]Part, er
 		return nil, err
 	}
 	prefix, reused := true, false
+	var previous progressChunk
 	for i := range parts {
 		part := &parts[i]
 		legacy := first.RenderVersion < 6
@@ -83,6 +90,12 @@ func (p *Publisher) ReuseProgress(parts []Part, finished *time.Time) ([]Part, er
 			if err != nil {
 				return nil, err
 			}
+			if !exists && legacy && len(answer.Attachments) > 0 {
+				exists, err = p.hasFileDelivery(Part{Receipt: answer})
+				if err != nil {
+					return nil, err
+				}
+			}
 			if exists {
 				part.Receipt = answer
 				prefix = false
@@ -95,14 +108,18 @@ func (p *Publisher) ReuseProgress(parts []Part, finished *time.Time) ([]Part, er
 			}
 			continue
 		}
-		if !prefix || !found || r.Hash != part.Receipt.Hash {
+		// Use the same order as mattermost.Sort. A formerly blank chunk
+		// may have been published after its suffix.
+		outOfOrder := reused && found && (r.at < previous.at || r.at == previous.at && r.id < previous.id)
+		if !prefix || !found || r.Hash != part.Receipt.Hash || outOfOrder {
 			prefix = false
-			if legacy && found && r.LegacyProgress {
+			if legacy && found && (r.LegacyProgress || outOfOrder && r.Hash == part.Receipt.Hash) {
 				part.Receipt = answer
 			}
 			continue
 		}
-		part.Receipt = r
+		previous = r
+		part.Receipt = r.Receipt
 		part.reused = true
 		reused = true
 	}

@@ -1,9 +1,13 @@
 package delivery
 
 import (
+	"cmp"
 	"context"
+	"slices"
 	"strings"
 	"time"
+
+	"github.com/orpheus-agents/orpheus-mattermost/internal/mattermost"
 )
 
 // RecordAnswer runs only after every part has passed reconciliation. A reused
@@ -46,32 +50,43 @@ func (p *Publisher) RecordAnswer(parts []Part) error {
 // FirstAnswerAt revalidates the candidates against the refreshed thread.
 // For file-only posts the visible upload or its repair supplies the boundary.
 func (p *Publisher) FirstAnswerAt(ctx context.Context) (time.Time, error) {
-	var first time.Time
-	consider := func(ms int64) {
-		at := time.UnixMilli(ms)
-		if first.IsZero() || at.Before(first) {
-			first = at
-		}
+	type candidate struct {
+		post    mattermost.Post
+		receipt Receipt
+		text    bool
 	}
+	candidates := make([]candidate, 0, len(p.answers))
 	for _, part := range p.answers {
 		post, r, found, err := p.find(part)
 		if err != nil || !found || post.RootID != p.Key.Root || len(r.Attachments) != len(part.Receipt.Attachments) {
 			continue
 		}
-		if !strings.HasPrefix(r.MessageID, "attachment_repair:") && strings.TrimSpace(part.Text) != "" && strings.TrimSpace(post.Message) != "" {
-			consider(post.CreateAt)
-			continue
+		text := !strings.HasPrefix(r.MessageID, "attachment_repair:") && strings.TrimSpace(part.Text) != "" && strings.TrimSpace(post.Message) != ""
+		candidates = append(candidates, candidate{post, r, text})
+	}
+	// A later file service outage cannot change an earlier answer boundary.
+	slices.SortFunc(candidates, func(a, b candidate) int {
+		if n := cmp.Compare(a.post.CreateAt, b.post.CreateAt); n != 0 || a.text == b.text {
+			return n
 		}
-		for _, artifact := range r.Attachments {
-			visible, err := p.verified(ctx, post, artifact)
+		if a.text {
+			return -1
+		}
+		return 1
+	})
+	for _, c := range candidates {
+		if c.text {
+			return time.UnixMilli(c.post.CreateAt), nil
+		}
+		for _, artifact := range c.receipt.Attachments {
+			visible, err := p.verified(ctx, c.post, artifact)
 			if err != nil {
 				return time.Time{}, err
 			}
 			if visible {
-				consider(post.CreateAt)
-				break
+				return time.UnixMilli(c.post.CreateAt), nil
 			}
 		}
 	}
-	return first, nil
+	return time.Time{}, nil
 }

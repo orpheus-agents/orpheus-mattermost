@@ -401,3 +401,24 @@ func TestAcceptedRendererRetainsOriginalChunkBoundaries(t *testing.T) {
 		t.Fatal("accepted render contract changed")
 	}
 }
+
+func TestFailureNoticePreservesValidFallbackAlongsideConflict(t *testing.T) {
+	p, _, notice := setup()
+	notice.Receipt.Attachments = nil
+	if err := p.Publish(t.Context(), notice); err != nil {
+		t.Fatal(err)
+	}
+	good := p.Posts[0]
+	bad := good
+	bad.ID = "duplicate"
+	receipt := notice.Receipt
+	receipt.Parts++
+	raw, _ := json.Marshal(receipt)
+	bad.Props = map[string]json.RawMessage{Property: raw}
+	for _, posts := range [][]mattermost.Post{{bad}, {good, bad}, {bad, good}} {
+		p.Posts = posts
+		if ok, err := p.FailureNotice(notice); ok != (len(posts) == 2) || !errors.Is(err, ErrConflict) {
+			t.Fatal(len(posts), ok, err)
+		}
+	}
+}

@@ -311,3 +311,62 @@ func TestSeparateFileRepairKeepsIdentityWithoutParents(t *testing.T) {
 		t.Fatal("lost repair", at, err)
 	}
 }
+
+func TestProgressSuffixPublishedBeforePrefix(t *testing.T) {
+	for _, version := range []int{5, 6} {
+		p, mm, base := setup()
+		render := conversation.Render{Version: version, MaxChars: 64, Commentary: true}
+		text := strings.Repeat("x", 64) + "suffix"
+		progress := Parts(p.Key, "session", "run", ProgressID("answer", version), text, render, nil)
+		for _, i := range []int{1, 0} {
+			if err := p.Publish(t.Context(), progress[i]); err != nil {
+				t.Fatal(err)
+			}
+		}
+		mm.posts[0].CreateAt = 100
+		mm.posts[1].CreateAt = 200
+		for range 2 {
+			if err := p.Refresh(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			parts, err := p.ReuseProgress(Parts(p.Key, "session", "run", "answer", text, render, base.Receipt.Attachments), nil)
+			if err != nil || len(parts) != 3 || !parts[0].reused || parts[1].reused {
+				t.Fatal(version, err, parts)
+			}
+			for _, part := range parts {
+				if err := p.Publish(t.Context(), part); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if mm.calls != 4 || mm.posts[1].Message+mm.posts[2].Message != text || len(mm.posts[3].FileIDs) != 1 {
+				t.Fatal("unexpected order", version, mm.calls)
+			}
+		}
+	}
+}
+
+func TestLegacyReplacementRepairSurvivesDeletionOfBothParents(t *testing.T) {
+	p, mm, base := setup()
+	render := conversation.Render{Version: 5, MaxChars: 64, Commentary: true}
+	replacement := Parts(p.Key, "session", "run", "answer:answer", "", render, base.Receipt.Attachments)[0]
+	replacement.Receipt.LegacyAnswer = true
+	if err := p.Publish(t.Context(), repairPart(replacement, base.Receipt.Attachments[0])); err != nil {
+		t.Fatal(err)
+	}
+	mm.posts[0].CreateAt = 100
+	p = &Publisher{MM: mm, Key: p.Key, BotID: p.BotID, SkipAttachments: true}
+	if err := p.Refresh(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	parts, err := p.ReuseProgress(Parts(p.Key, "session", "run", "answer", "", render, base.Receipt.Attachments), nil)
+	if err != nil || len(parts) != 1 || parts[0].Receipt.MessageID != "answer:answer" {
+		t.Fatal(err, parts)
+	}
+	if err := p.RecordAnswer(parts); err != nil {
+		t.Fatal(err)
+	}
+	p.SkipAttachments = false
+	if at, err := p.FirstAnswerAt(t.Context()); err != nil || !at.Equal(time.UnixMilli(100)) {
+		t.Fatal("lost replacement repair", at, err)
+	}
+}

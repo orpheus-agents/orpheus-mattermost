@@ -141,7 +141,7 @@ func (p *Publisher) verified(ctx context.Context, post mattermost.Post, a attach
 }
 
 // A manual edit or a duplicate is a conflict, but the fallback decision
-// survives when every matching receipt records the same original failure.
+// survives as long as one valid receipt records the original failure.
 func (p *Publisher) FailureNotice(notice Part) (bool, error) {
 	var conflict error
 	seen := false
@@ -151,7 +151,8 @@ func (p *Publisher) FailureNotice(notice Part) (bool, error) {
 			continue
 		}
 		if r.Hash != notice.Receipt.Hash || r.Parts != notice.Receipt.Parts || r.RenderVersion != notice.Receipt.RenderVersion || len(r.Attachments) != 0 {
-			return false, fmt.Errorf("%w: receipt mismatch", ErrConflict)
+			conflict = fmt.Errorf("%w: receipt mismatch", ErrConflict)
+			continue
 		}
 		if seen {
 			conflict = fmt.Errorf("%w: duplicate receipt", ErrConflict)
